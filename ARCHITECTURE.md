@@ -21,6 +21,7 @@ Sharpner Game/
 ├── package.json                        # Dependencies and npm scripts (dev, test, typecheck, build*)
 ├── tsconfig.json                       # Strict TS config (ES2020, ESNext, bundler, noEmit, noUncheckedIndexedAccess)
 ├── .gitignore                          # Excludes node_modules/, dist/, .vite/, .env*, *.local, *.log
+├── vercel.json                         # Vercel deployment config (buildCommand: npm run build, outputDirectory: dist/web)
 ├── vite.config.ts                      # Multi-portal build config + platformSdkPlugin(<script> head-prepend injection)
 ├── ARCHITECTURE.md                     # System architecture reference (this document)
 ├── MEMORY.md                           # Chronological history, locked design decisions, and invariants
@@ -74,6 +75,7 @@ Sharpner Game/
 ### Vite Multi-Portal Pipeline (`vite.config.ts`)
 - `resolvePlatform(mode)` maps `'poki' | 'crazygames' | 'youtube'`, defaulting to `'web'`.
 - Sets `base: './'`, `define: { __TARGET_PLATFORM__: JSON.stringify(platform) }`, `outDir: "dist/" + platform`, `emptyOutDir: true`, `sourcemap: false`, `target: 'es2020'`.
+- `vercel.json` configures `buildCommand: "npm run build"` and `outputDirectory: "dist/web"` so Vercel serves `dist/web/index.html` cleanly instead of looking in `dist/`.
 - `platformSdkPlugin(platform)` injects the required portal SDK `<script>` tag via `head-prepend` using `SDK_SCRIPTS`:
   - `web`: `null` (no script injected)
   - `poki`: `https://game-cdn.poki.com/scripts/v2/poki-sdk.js`
