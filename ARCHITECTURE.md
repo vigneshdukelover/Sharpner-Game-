@@ -20,9 +20,11 @@ Sharpner Game/
 ├── index.html                          # Root shell hosting <div id="game-root" aria-label="Sharpner Flick Game Canvas">
 ├── package.json                        # Dependencies and npm scripts (dev, test, typecheck, build*)
 ├── tsconfig.json                       # Strict TS config (ES2020, ESNext, bundler, noEmit, noUncheckedIndexedAccess)
+├── .gitignore                          # Excludes node_modules/, dist/, .vite/, .env*, *.local, *.log
 ├── vite.config.ts                      # Multi-portal build config + platformSdkPlugin(<script> head-prepend injection)
 ├── ARCHITECTURE.md                     # System architecture reference (this document)
 ├── MEMORY.md                           # Chronological history, locked design decisions, and invariants
+├── rules.md                            # Project workflow rules, technical invariants, and GitHub sync protocol
 ├── src/
 │   ├── main.ts                         # Bootstrap: creates PlatformBridge, awaits init(), starts GameApp
 │   ├── style.css                       # Full-bleed dark desk CSS (#2b1e16), touch-action: none, no external fonts/URLs

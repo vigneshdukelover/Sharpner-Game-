@@ -2,6 +2,7 @@
 
 > Durable cross-session record of project identity, locked user decisions, chronological evolution (V1 Phases 1–5 -> V2 Stages 1–5 -> UI Parity), resolved bugs, non-negotiable invariants, and verification baselines.
 > For live code architecture, see [ARCHITECTURE.md](file:///v:/VS%20PROJECTS/Sharpner%20Game/ARCHITECTURE.md).
+> For mandatory project rules and GitHub sync protocol, see [rules.md](file:///v:/VS%20PROJECTS/Sharpner%20Game/rules.md).
 
 ---
 
@@ -126,4 +127,5 @@ Append an entry below whenever modifying gameplay, physics, levels, rendering, H
 | Date | Author / Agent | Files Touched | Summary of Change & Rationale | Verification (`npm test` / `typecheck` / builds) |
 | :--- | :--- | :--- | :--- | :--- |
 | 2026-12-09 | coordinator | `.gitignore`, `MEMORY.md` | Initialized git (`main`), ignored build/dependency artifacts (`node_modules/`, `dist/`), and pushed baseline repository to private GitHub `origin` | `npm test` (28/28), `npm run typecheck` (Exit 0) |
+| 2026-12-09 | coordinator | `rules.md`, `ARCHITECTURE.md`, `MEMORY.md` | Created persistent project `rules.md` (workflow patterns, visual/code invariants, verification gate, doc & GitHub sync protocol) and synced file map/tracker | `npm test` (28/28), `npm run typecheck` (Exit 0) |
 | _YYYY-MM-DD_ | _agent-or-dev_ | _file paths_ | _concise summary & why_ | _command results_ |
