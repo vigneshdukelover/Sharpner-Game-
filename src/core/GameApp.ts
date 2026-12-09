@@ -5,6 +5,7 @@ import { evaluateLanding, isInsideIllustration } from '../levels/LandingEvaluato
 import { BOOK_LEVELS } from '../levels/levels';
 import type { BookLevelSpec } from '../levels/types';
 import { BOOK_BOUNDS, BookSurfaceModel, FOOTER_LAUNCH_Y } from '../physics/BookSurfaceModel';
+import { BookPerspective } from '../physics/BookPerspective';
 import { SharpenerPhysicsWorld, type SharpenerState } from '../physics/SharpenerBody';
 import type { PlatformBridge } from '../platform/PlatformBridge';
 import { BookRenderer } from '../render/BookRenderer';
@@ -46,6 +47,7 @@ export class GameApp {
 
   private viewport = new ViewportManager();
   private surfaceModel = new BookSurfaceModel(0.14);
+  private readonly perspective = new BookPerspective(this.surfaceModel);
   private physics = new SharpenerPhysicsWorld(this.surfaceModel);
   private sound = new SoundEngine();
 
@@ -136,6 +138,11 @@ export class GameApp {
     this.handRenderer = new HandRenderer();
     this.pageTurnOverlay = new PageTurnOverlay();
     this.tutorialHint = new TutorialHint();
+
+    this.bookRenderer.setBookPerspective(this.perspective);
+    this.pageTurnOverlay.setBookPerspective(this.perspective);
+    this.sharpenerRenderer.setBookPerspective(this.perspective);
+    this.handRenderer.setBookPerspective(this.perspective);
 
     this.hudOverlay = new HudOverlay({
       onToggleSpeedBoost: () => this.toggleSpeedBoost(),
@@ -323,7 +330,6 @@ export class GameApp {
     }
 
     this.physics.resetSharpener(level.startPos.x, FOOTER_LAUNCH_Y, level.startPos.angle ?? 0);
-    this.sharpenerRenderer.setLaunchHaloVisible(true);
     this.bookRenderer.highlightTextBlock(null);
     this.bookRenderer.renderKnockables(this.physics.getKnockables());
     this.bookRenderer.renderPaperclip(level.paperclip, this.paperclipCollectedThisRun, 0);
@@ -338,7 +344,8 @@ export class GameApp {
     this.floatingCallout.visible = false;
 
     if (level.id === 1) {
-      this.tutorialHint.showAt(level.startPos.x, FOOTER_LAUNCH_Y);
+      const hintPos = this.perspective.projectPoint(level.startPos.x, FOOTER_LAUNCH_Y);
+      this.tutorialHint.showAt(hintPos.x, hintPos.y);
     } else {
       this.tutorialHint.root.visible = false;
     }
@@ -401,6 +408,7 @@ export class GameApp {
 
   private setupFlickInput(): void {
     this.flickController = new FlickController(this.app.canvas, this.viewport, {
+      unproject: (wx, wy) => this.perspective.unprojectPoint(wx, wy),
       onReposition: (x, y) => {
         this.sound.unlock();
         if (this.roundState !== 'aiming') return;
@@ -439,7 +447,6 @@ export class GameApp {
         this.persistProgress();
 
         this.roundState = 'sliding';
-        this.sharpenerRenderer.setLaunchHaloVisible(false);
         this.flickController.setEnabled(false);
         this.refreshHud();
         this.hudOverlay.updateTelemetry(this.flickController.getAimState(), this.roundState);
@@ -622,7 +629,6 @@ export class GameApp {
         this.roundState = 'lost';
         this.pendingFlickImpulse = null;
         this.flickController.setEnabled(false);
-        this.sharpenerRenderer.setLaunchHaloVisible(false);
         this.sound.playStamp(false);
         this.showStamp("TIME'S UP!", 'Tap anywhere or press R to retry', 0xb84a32);
         this.refreshHud();
@@ -704,7 +710,8 @@ export class GameApp {
         }
         this.sound.playPaperclipPickup();
         this.refreshHud();
-        this.showCallout('BRASS CLIP +25 COINS', level.paperclip.x, level.paperclip.y - 24, 0x9b6e19);
+        const clipPt = this.perspective.projectPoint(level.paperclip.x, level.paperclip.y);
+        this.showCallout('BRASS CLIP +25 COINS', clipPt.x, clipPt.y - 24, 0x9b6e19);
       }
     }
     this.bookRenderer.renderPaperclip(level.paperclip, this.paperclipCollectedThisRun, dtMs);
@@ -794,7 +801,6 @@ export class GameApp {
       // Return sharpener cleanly to Footer Launch Line for next Life
       this.physics.resetSharpener(this.lastLaunchX, FOOTER_LAUNCH_Y, level.startPos.angle ?? 0);
       this.roundState = 'aiming';
-      this.sharpenerRenderer.setLaunchHaloVisible(true);
       this.flickController.setEnabled(true);
       this.flickController.setCanReposition(true);
       this.flickController.setSharpenerPosition(this.lastLaunchX, FOOTER_LAUNCH_Y);
@@ -808,12 +814,12 @@ export class GameApp {
             : outcome.isNearMiss
               ? `SO CLOSE! ${this.livesLeft} LIVES LEFT`
               : `MISSED! ${this.livesLeft} LIVES LEFT`;
-      this.showCallout(calloutMsg, BOOK_BOUNDS.spineX, 118, 0xb84a32);
+      const spinePt = this.perspective.projectPoint(BOOK_BOUNDS.spineX, 118);
+      this.showCallout(calloutMsg, spinePt.x, spinePt.y, 0xb84a32);
       return;
     }
 
     this.roundState = 'lost';
-    this.sharpenerRenderer.setLaunchHaloVisible(false);
     this.flickController.setEnabled(false);
     this.sound.playStamp(false);
     const failTitle =

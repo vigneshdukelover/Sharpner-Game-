@@ -31,10 +31,11 @@
    - Preserve exact stage ordering: **Layer 0** (`DeskSceneRenderer`) → **Layers 1–2** (`BookRenderer`, `StoryIllustrationRenderer`) → **Layer 3** (`SharpenerRenderer`) → **Layer 4** (`HandRenderer`, `PageTurnOverlay`) → **Layer 5** (`HudOverlay`, `TutorialHint`, `IndexOverlay`, `ReportCardOverlay`).
    - Keep right-side decorative desk props strictly below `y = 360` so the 4 top-right HUD pills stay unobstructed.
    - Keep bottom HUD text (`y = 678` / `y = 702`) cleanly below the bottom book cover (`bottomEdge = 654`).
-3. **Clean Storybook Presentation & Portal Compliance**:
-   - Keep storybook illustrations **borderless when idle** with zero debug score labels (`(+600 pts)`), revealing highlight frames only on hover or close proximity (`proximity > 0.45`).
+3. **Clean Storybook Presentation, Vertical Sharpener & Portal Compliance**:
+   - Keep storybook illustrations and educational diagram plates (`redrawDiagrams`) **borderless when idle** with zero debug score labels (`(+600 pts)`), revealing highlight frames only on hover or close proximity (`proximity > 0.45`).
+   - **No yellow dotted circle / halo on the sharpener**: `SharpenerRenderer` uses only its directional contact shadow, 3D specular sheen, and subtle dust trail (`setLaunchHaloVisible` is a silent no-op).
    - Never render fake phone bezels, OS clocks, LTE/signal bars, or hardcoded player IDs (`Player ID: AlexG`).
-   - Keep `FOOTER AREA` crisp white text (`0xfbf6ea` with dark outline/shadow) centered above the crimson launch rail (`FOOTER_LAUNCH_Y = 596`).
+   - Keep `FOOTER AREA` crisp white text (`0xfbf6ea` with dark outline/shadow) centered above the **curved** multi-pass crimson launch rail (`FOOTER_LAUNCH_Y = 596`, following the `BookPerspective` spine V-dip cleanly).
 4. **Visual Verification**:
    - Any layout, shader, renderer, or HUD modification MUST be verified in rendered `1280x720` screenshots with zero runtime/console errors before completion.
 
@@ -43,9 +44,11 @@
 ## 3. Codebase & Physics Invariants (Never Regress)
 
 1. **PixiJS v8 Graphics Hygiene**:
-   - Always call `.moveTo(startX, startY)` immediately before every `.arc(...)` call (e.g., `HandRenderer.strokeArc`, `SharpenerRenderer` dashed halo) to prevent stray connecting strokes.
+   - Always call `.moveTo(startX, startY)` immediately before every `.arc(...)` call (e.g., `HandRenderer.strokeArc`) to prevent stray connecting strokes.
    - Always pass `{ children: true }` to `.destroy({ children: true })` when tearing down dynamic child graphics/containers (`BookRenderer.renderKnockables`, `IndexOverlay.rebuildRows`, `StoryIllustrationRenderer.setIllustrations`).
-2. **Physics Calibration & Anti-Tunneling (`SharpenerBody.ts`)**:
+2. **Perspective Projection & Vertical Sharpener Calibration (`BookPerspective.ts`, `SharpenerBody.ts`, `SharpenerRenderer.ts`)**:
+   - Keep `BookPerspective` (`BOOK_TILT_RAD = -0.022`, `+20px` spine dip, `-10px` arch crest, trapezoidal `scaleX`/`scaleY`) paired with `unprojectPoint` (`< 0.5px` round-trip error across `BOOK_BOUNDS` and `FOOTER_LAUNCH_Y`) so pointer input maps 1:1 to canonical physics space.
+   - Keep vertical portrait sharpener dimensions (`SHARPENER_SIZE = { width: 32, height: 48 }`, `density = 0.00176` with vertical anisotropic drag in `SharpenerBody.ts`; `VISUAL_W = 42, VISUAL_H = 62` 3x Canvas2D sprite in `SharpenerRenderer.ts` with zero yellow dotted halo).
    - Keep fixed `120Hz` sub-stepping (`FIXED_DT_MS = 1000 / 120`), `positionIterations: 12`, `velocityIterations: 10`, and `maxImpulse = 0.45` so `Force 2X` (`2.0x`) crosses the spine cleanly and never tunnels through `22px` wooden rulers.
    - Preserve the latched `outOfBoundsFlag` OOB branch in `stepSubstep` so top-edge overshoots cannot slide back onto normal paper physics.
 3. **Dual-Mode Input Gating (`FlickController.ts`)**:

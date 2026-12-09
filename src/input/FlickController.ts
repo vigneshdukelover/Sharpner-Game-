@@ -10,6 +10,7 @@ export type ForceTier = 'Low Force' | 'Med Force' | 'High Force';
 export interface FlickAimState {
   isAiming: boolean;
   isPositioning: boolean;
+  gestureMode?: 'none' | 'pending' | 'reposition' | 'aim';
   angle: number;
   angleDeg: number;
   power: number;
@@ -52,6 +53,7 @@ export class FlickController {
   private aimState: FlickAimState = {
     isAiming: false,
     isPositioning: false,
+    gestureMode: 'none',
     angle: 0,
     angleDeg: 0,
     power: 0,
@@ -64,6 +66,7 @@ export class FlickController {
   private readonly onAimChange?: (state: FlickAimState) => void;
   private readonly onReposition?: (x: number, y: number) => void;
   private readonly onFlick: (payload: FlickReleasePayload) => void;
+  private unproject?: (x: number, y: number) => { x: number; y: number };
 
   constructor(
     private readonly targetElement: HTMLElement,
@@ -72,11 +75,13 @@ export class FlickController {
       onAimChange?: (state: FlickAimState) => void;
       onReposition?: (x: number, y: number) => void;
       onFlick: (payload: FlickReleasePayload) => void;
+      unproject?: (x: number, y: number) => { x: number; y: number };
     }
   ) {
     this.onAimChange = callbacks.onAimChange;
     this.onReposition = callbacks.onReposition;
     this.onFlick = callbacks.onFlick;
+    this.unproject = callbacks.unproject;
     this.bindEvents();
   }
 
@@ -100,6 +105,10 @@ export class FlickController {
     this.sharpenerWorld.y = y;
   }
 
+  setUnprojector(fn: ((x: number, y: number) => { x: number; y: number }) | undefined): void {
+    this.unproject = fn;
+  }
+
   getAimState(): FlickAimState {
     return this.aimState;
   }
@@ -108,7 +117,8 @@ export class FlickController {
     const rect = this.targetElement.getBoundingClientRect();
     const screenX = ev.clientX - rect.left;
     const screenY = ev.clientY - rect.top;
-    return this.viewport.screenToWorld(screenX, screenY);
+    const world = this.viewport.screenToWorld(screenX, screenY);
+    return this.unproject ? this.unproject(world.x, world.y) : world;
   }
 
   private handlePointerDown = (ev: PointerEvent): void => {
@@ -133,6 +143,7 @@ export class FlickController {
         ...this.aimState,
         isAiming: false,
         isPositioning: true,
+        gestureMode: 'pending',
         power: 0,
         velocityMps: 0,
         dragDistance: 0,
@@ -143,6 +154,7 @@ export class FlickController {
         ...this.aimState,
         isAiming: true,
         isPositioning: false,
+        gestureMode: 'aim',
         power: 0,
         velocityMps: 0,
         dragDistance: 0,
@@ -186,6 +198,7 @@ export class FlickController {
         ...this.aimState,
         isAiming: false,
         isPositioning: true,
+        gestureMode: 'reposition',
         power: 0,
         velocityMps: 0,
         dragDistance: dist,
@@ -203,6 +216,7 @@ export class FlickController {
         ...this.aimState,
         isAiming: true,
         isPositioning: false,
+        gestureMode: 'aim',
         power: 0,
         velocityMps: 0,
         spinBias: 0,
@@ -236,6 +250,7 @@ export class FlickController {
     this.aimState = {
       isAiming: true,
       isPositioning: false,
+      gestureMode: 'aim',
       angle,
       angleDeg,
       power: calibratedPower,
@@ -284,6 +299,7 @@ export class FlickController {
       ...this.aimState,
       isAiming: false,
       isPositioning: false,
+      gestureMode: 'none',
       power: 0,
       velocityMps: 0,
       spinBias: 0,

@@ -20,6 +20,34 @@ export type IllustrationKind =
   | 'crown'
   | 'trophy';
 
+export type BookDiagramKind =
+  | 'meadow_botany'
+  | 'butterfly_study'
+  | 'paper_fold'
+  | 'wind_currents'
+  | 'bearing_arc'
+  | 'map_scale'
+  | 'owl_feather'
+  | 'night_sky'
+  | 'bohr_shells'
+  | 'spectrum_bars'
+  | 'trajectory_arc'
+  | 'thrust_vector'
+  | 'apogee_orbit'
+  | 'gem_facets'
+  | 'exam_rubric';
+
+export interface BookDiagramSpec {
+  id: string;
+  page: 'left' | 'right';
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  kind: BookDiagramKind;
+  caption?: string;
+}
+
 export interface TextBlockSpec {
   id: string;
   page: 'left' | 'right';
@@ -40,6 +68,7 @@ export interface IllustrationTargetSpec {
   points: number;
   coins: number;
   kind: IllustrationKind;
+  variant?: string;
   caption: string;
 }
 
@@ -92,6 +121,7 @@ export interface BookLevelSpec {
   rewardCoins: number;
   startPos: { x: number; y: number; angle?: number };
   illustrations: IllustrationTargetSpec[];
+  diagrams?: BookDiagramSpec[];
   textBlocks: TextBlockSpec[];
   target: {
     x: number;

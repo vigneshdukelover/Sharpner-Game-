@@ -1,21 +1,32 @@
 import { Container, Graphics, Sprite, Texture } from 'pixi.js';
 import type { IllustrationKind, IllustrationTargetSpec } from '../levels/types';
+import { BookPerspective } from '../physics/BookPerspective';
 
 type PainterFn = (ctx: CanvasRenderingContext2D, hw: number, hh: number) => void;
 
 const TEXTURE_SCALE = 2;
 
+interface RenderedIllustration {
+  spec: IllustrationTargetSpec;
+  sprite: Sprite;
+  frameGfx: Graphics;
+}
+
 /**
  * Renders rich, painterly 2x-DPI Canvas2D watercolor storybook illustrations for each
- * chapter's landing targets—feathering seamlessly onto the sunlit book page with zero
- * borders at idle, and showing a subtle green/gold glow ring on approach or hover.
+ * chapter's landing targets—conforming to the book's 3/4 perspective and central spine
+ * curve with zero borders at idle, and a subtle green/gold glow ring on approach or hover.
  */
 export class StoryIllustrationRenderer {
   readonly root = new Container();
   private pulseTime = 0;
-  private frameGfx = new Graphics();
+  private lastSharpenerX = 0;
+  private lastSharpenerY = 0;
+  private lastInsideAny = false;
+  private frameLayer = new Container();
   private artLayer = new Container();
-  private specs: IllustrationTargetSpec[] = [];
+  private perspective: BookPerspective = new BookPerspective();
+  private renderedItems: RenderedIllustration[] = [];
   private activeTextures: Texture[] = [];
 
   private readonly painters: Record<IllustrationKind, PainterFn> = {
@@ -29,19 +40,40 @@ export class StoryIllustrationRenderer {
     trophy: (ctx, hw, hh) => this.paintTrophyScene(ctx, hw, hh),
   };
 
+  private readonly variantPainters: Record<string, PainterFn> = {
+    kitten_curious: (ctx, hw, hh) => this.paintCuriousKitten(ctx, hw, hh),
+    tuxedo_nap: (ctx, hw, hh) => this.paintTuxedoNap(ctx, hw, hh),
+    cloud_balloon: (ctx, hw, hh) => this.paintCloudBalloon(ctx, hw, hh),
+    sextant_dial: (ctx, hw, hh) => this.paintSextantDial(ctx, hw, hh),
+    owlet_moon: (ctx, hw, hh) => this.paintPineOwlet(ctx, hw, hh),
+    molecule_ring: (ctx, hw, hh) => this.paintMoleculeRing(ctx, hw, hh),
+    lunar_capsule: (ctx, hw, hh) => this.paintLunarCapsule(ctx, hw, hh),
+    signet_seal: (ctx, hw, hh) => this.paintSignetSeal(ctx, hw, hh),
+    honors_medal: (ctx, hw, hh) => this.paintHonorsMedal(ctx, hw, hh),
+  };
+
   constructor() {
-    this.root.addChild(this.artLayer, this.frameGfx);
+    this.root.addChild(this.artLayer, this.frameLayer);
+  }
+
+  setBookPerspective(perspective: BookPerspective): void {
+    this.perspective = perspective;
+    this.applyPerspectiveTransforms();
+    this.updateFeedback(this.lastSharpenerX, this.lastSharpenerY, this.lastInsideAny, 0);
   }
 
   setIllustrations(specs: IllustrationTargetSpec[]): void {
-    this.specs = specs;
     this.clearArtLayer();
 
     for (const spec of specs) {
       const sprite = this.buildIllustrationSprite(spec);
+      const frameGfx = new Graphics();
       this.artLayer.addChild(sprite);
+      this.frameLayer.addChild(frameGfx);
+      this.renderedItems.push({ spec, sprite, frameGfx });
     }
 
+    this.applyPerspectiveTransforms();
     this.updateFeedback(0, 0, false, 0);
   }
 
@@ -56,10 +88,14 @@ export class StoryIllustrationRenderer {
     insideAny: boolean,
     dtMs: number
   ): void {
+    this.lastSharpenerX = sharpenerX;
+    this.lastSharpenerY = sharpenerY;
+    this.lastInsideAny = insideAny;
     this.pulseTime += dtMs * 0.006;
-    this.frameGfx.clear();
 
-    for (const spec of this.specs) {
+    for (const { spec, frameGfx } of this.renderedItems) {
+      frameGfx.clear();
+
       const hw = spec.width * 0.5;
       const hh = spec.height * 0.5;
       const dx = Math.abs(sharpenerX - spec.x);
@@ -71,17 +107,22 @@ export class StoryIllustrationRenderer {
       // Keep storybook illustrations completely borderless at idle
       if (!isHovering && proximity <= 0.45) continue;
 
+      const proj = this.perspective.projectPoint(spec.x, spec.y);
+      frameGfx.position.set(proj.x, proj.y);
+      frameGfx.rotation = proj.slopeAngleRad * 0.45;
+      frameGfx.scale.set(proj.scaleX, proj.scaleY);
+
       const approachT = isHovering ? 1 : Math.min(1, (proximity - 0.45) / 0.55);
       const pulse = 1 + Math.sin(this.pulseTime * 2.2) * (isHovering ? 0.018 : 0.012);
       const w = spec.width * pulse;
       const h = spec.height * pulse;
-      const rx = spec.x - w * 0.5 - 3;
-      const ry = spec.y - h * 0.5 - 3;
+      const rx = -w * 0.5 - 3;
+      const ry = -h * 0.5 - 3;
 
       const glowColor = isHovering ? 0x34a853 : 0xe8b93a;
       const coreColor = isHovering ? 0x2e854e : 0xd4a12a;
 
-      this.frameGfx
+      frameGfx
         .roundRect(rx - 3, ry - 3, w + 12, h + 12, 16)
         .stroke({ color: glowColor, width: 7, alpha: 0.14 * approachT })
         .roundRect(rx, ry, w + 6, h + 6, 14)
@@ -92,15 +133,26 @@ export class StoryIllustrationRenderer {
         });
 
       if (isHovering) {
-        this.frameGfx
-          .roundRect(spec.x - hw, spec.y - hh, spec.width, spec.height, 14)
+        frameGfx
+          .roundRect(-hw, -hh, spec.width, spec.height, 14)
           .fill({ color: 0x34a853, alpha: 0.12 });
       }
     }
   }
 
+  private applyPerspectiveTransforms(): void {
+    for (const { spec, sprite } of this.renderedItems) {
+      const proj = this.perspective.projectPoint(spec.x, spec.y);
+      sprite.position.set(proj.x, proj.y);
+      sprite.scale.set(proj.scaleX / TEXTURE_SCALE, proj.scaleY / TEXTURE_SCALE);
+      sprite.rotation = proj.slopeAngleRad * 0.45;
+    }
+  }
+
   private clearArtLayer(): void {
     this.artLayer.removeChildren().forEach((child) => child.destroy({ children: true }));
+    this.frameLayer.removeChildren().forEach((child) => child.destroy({ children: true }));
+    this.renderedItems = [];
     for (const tex of this.activeTextures) {
       tex.destroy(true);
     }
@@ -119,7 +171,12 @@ export class StoryIllustrationRenderer {
       ctx.save();
       ctx.scale(TEXTURE_SCALE, TEXTURE_SCALE);
       ctx.translate(hw, hh);
-      this.painters[spec.kind](ctx, hw, hh);
+      const painter = (spec.variant && this.variantPainters[spec.variant]) || this.painters[spec.kind];
+      painter(ctx, hw, hh);
+      if (spec.caption) {
+        const isDark = spec.kind === 'rocket' && spec.variant !== 'lunar_capsule';
+        this.paintCaption(ctx, hh, spec.caption, isDark);
+      }
       ctx.restore();
     }
 
@@ -128,10 +185,22 @@ export class StoryIllustrationRenderer {
 
     const sprite = new Sprite(texture);
     sprite.anchor.set(0.5);
-    sprite.position.set(spec.x, spec.y);
-    sprite.width = spec.width;
-    sprite.height = spec.height;
     return sprite;
+  }
+
+  private paintCaption(
+    ctx: CanvasRenderingContext2D,
+    hh: number,
+    caption: string,
+    lightText = false
+  ): void {
+    ctx.save();
+    ctx.font = 'italic 600 9.5px Georgia, "Palatino Linotype", serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'bottom';
+    ctx.fillStyle = lightText ? 'rgba(248, 236, 198, 0.92)' : 'rgba(62, 46, 30, 0.84)';
+    ctx.fillText(caption, 0, hh - 3);
+    ctx.restore();
   }
 
   // ---------------------------------------------------------------------------
@@ -1668,5 +1737,543 @@ export class StoryIllustrationRenderer {
     ctx.strokeStyle = '#9c6e18';
     ctx.lineWidth = 1.2;
     ctx.stroke();
+  }
+
+  // ---------------------------------------------------------------------------
+  // Secondary Inset Vignette Painters (Ch. 1 – Ch. 8)
+  // ---------------------------------------------------------------------------
+
+  private paintCuriousKitten(ctx: CanvasRenderingContext2D, hw: number, hh: number): void {
+    ctx.save();
+    ctx.translate(0, -4);
+    this.drawRadialWash(ctx, 0, 12, hw * 0.88, hh * 0.72, [
+      [0, 'rgba(166, 210, 114, 0.72)'],
+      [0.62, 'rgba(198, 228, 152, 0.34)'],
+      [1, 'rgba(198, 228, 152, 0)'],
+    ]);
+
+    // Curled cream-ginger tail
+    ctx.strokeStyle = '#e58838';
+    ctx.lineWidth = 8.5;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(-14, 24);
+    ctx.bezierCurveTo(-40, 22, -40, 0, -28, -8);
+    ctx.stroke();
+
+    // Soft ground shadow
+    this.drawRadialWash(ctx, 0, 28, 26, 7, [
+      [0, 'rgba(58, 86, 30, 0.35)'],
+      [1, 'rgba(58, 86, 30, 0)'],
+    ]);
+
+    // Seated kitten body & cream bib
+    const bGrad = ctx.createRadialGradient(-4, 6, 3, 0, 12, 24);
+    bGrad.addColorStop(0, '#ffd8a8');
+    bGrad.addColorStop(0.55, '#f29f4c');
+    bGrad.addColorStop(1, '#ce6b20');
+    ctx.fillStyle = bGrad;
+    ctx.beginPath();
+    ctx.ellipse(0, 14, 19, 20, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = '#fff9ec';
+    ctx.beginPath();
+    ctx.ellipse(0, 15, 11, 14, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Paws
+    ctx.fillStyle = '#fff8ea';
+    ctx.beginPath();
+    ctx.ellipse(-7, 29, 6, 4.2, 0, 0, Math.PI * 2);
+    ctx.ellipse(7, 29, 6, 4.2, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Ears
+    for (const s of [-1, 1] as const) {
+      ctx.fillStyle = '#e27f2e';
+      ctx.beginPath();
+      ctx.moveTo(s * 18, -12);
+      ctx.lineTo(s * 23, -36);
+      ctx.lineTo(s * 5, -24);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = '#f5b3a8';
+      ctx.beginPath();
+      ctx.moveTo(s * 16, -15);
+      ctx.lineTo(s * 19.5, -30);
+      ctx.lineTo(s * 8, -22);
+      ctx.closePath();
+      ctx.fill();
+    }
+
+    // Round kitten head
+    const hGrad = ctx.createRadialGradient(-4, -18, 4, 0, -13, 24);
+    hGrad.addColorStop(0, '#ffca82');
+    hGrad.addColorStop(0.6, '#f09440');
+    hGrad.addColorStop(1, '#ce691d');
+    ctx.fillStyle = hGrad;
+    ctx.beginPath();
+    ctx.ellipse(0, -13, 21, 18, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = '#fff9ee';
+    ctx.beginPath();
+    ctx.ellipse(-5, -6, 6.5, 5, 0, 0, Math.PI * 2);
+    ctx.ellipse(5, -6, 6.5, 5, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    this.drawCatEye(ctx, -7.8, -14, 4.6);
+    this.drawCatEye(ctx, 7.8, -14, 4.6);
+
+    ctx.fillStyle = '#eb7c83';
+    ctx.beginPath();
+    ctx.arc(0, -8.5, 2.4, 0, Math.PI * 2);
+    ctx.fill();
+
+    this.drawFlower(ctx, -34, 24, '#e56888', '#ffb4c8', 0.78);
+    this.drawFlower(ctx, 34, 24, '#e6b128', '#ffe885', 0.78);
+    this.drawButterfly(ctx, 32, -24, '#f3ad35', '#d97f18', '#ffe585', 0.2, 0.78);
+    ctx.restore();
+  }
+
+  private paintTuxedoNap(ctx: CanvasRenderingContext2D, hw: number, hh: number): void {
+    ctx.save();
+    ctx.translate(0, -4);
+    this.drawRadialWash(ctx, 0, 10, hw * 0.88, hh * 0.72, [
+      [0, 'rgba(158, 204, 118, 0.72)'],
+      [0.65, 'rgba(194, 224, 158, 0.32)'],
+      [1, 'rgba(194, 224, 158, 0)'],
+    ]);
+
+    this.drawRadialWash(ctx, 0, 22, 36, 10, [
+      [0, 'rgba(46, 70, 28, 0.32)'],
+      [1, 'rgba(46, 70, 28, 0)'],
+    ]);
+
+    // Curled dark slate-black sleeping body
+    const napGrad = ctx.createRadialGradient(-6, 4, 4, 0, 10, 32);
+    napGrad.addColorStop(0, '#5a616e');
+    napGrad.addColorStop(0.55, '#343942');
+    napGrad.addColorStop(1, '#1d2026');
+    ctx.fillStyle = napGrad;
+    ctx.beginPath();
+    ctx.ellipse(2, 10, 28, 17, 0.05, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Wrapped tail tip
+    ctx.strokeStyle = '#333842';
+    ctx.lineWidth = 7.5;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(26, 12);
+    ctx.quadraticCurveTo(32, 24, 6, 24);
+    ctx.stroke();
+    ctx.fillStyle = '#faf6ee';
+    ctx.beginPath();
+    ctx.arc(4, 24, 3.6, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Tucked head
+    ctx.fillStyle = '#2d323b';
+    ctx.beginPath();
+    ctx.ellipse(-14, 4, 15, 13, -0.1, 0, Math.PI * 2);
+    ctx.fill();
+    // Ears
+    ctx.beginPath();
+    ctx.moveTo(-25, -4);
+    ctx.lineTo(-27, -18);
+    ctx.lineTo(-16, -9);
+    ctx.closePath();
+    ctx.moveTo(-10, -8);
+    ctx.lineTo(-6, -20);
+    ctx.lineTo(-2, -6);
+    ctx.closePath();
+    ctx.fill();
+
+    // White tuxedo muzzle & paw
+    ctx.fillStyle = '#fcf8ef';
+    ctx.beginPath();
+    ctx.ellipse(-15, 10, 9, 6, 0, 0, Math.PI * 2);
+    ctx.ellipse(-4, 19, 6, 4, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Peaceful closed eyes
+    ctx.strokeStyle = '#181a1f';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.arc(-19, 4, 3.4, 0.15 * Math.PI, 0.85 * Math.PI);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(-10, 4, 3.4, 0.15 * Math.PI, 0.85 * Math.PI);
+    ctx.stroke();
+
+    this.drawFlower(ctx, -34, 18, '#876bd6', '#cab8ff', 0.72);
+    this.drawFlower(ctx, 32, 16, '#e56888', '#ffb4c8', 0.72);
+    this.drawSparkle(ctx, 20, -22, 3.4, '#f5c84e', 0.85);
+    this.drawSparkle(ctx, 30, -30, 2.4, '#f5c84e', 0.72);
+    ctx.restore();
+  }
+
+  private paintCloudBalloon(ctx: CanvasRenderingContext2D, hw: number, hh: number): void {
+    ctx.save();
+    ctx.translate(0, -4);
+    this.drawRadialWash(ctx, 0, 0, hw * 0.88, hh * 0.82, [
+      [0, 'rgba(176, 220, 250, 0.75)'],
+      [0.65, 'rgba(212, 236, 252, 0.34)'],
+      [1, 'rgba(212, 236, 252, 0)'],
+    ]);
+
+    // Wicker basket & suspension ropes
+    ctx.strokeStyle = '#6b4c2e';
+    ctx.lineWidth = 1.1;
+    ctx.beginPath();
+    ctx.moveTo(-7, 12);
+    ctx.lineTo(-5, 22);
+    ctx.moveTo(7, 12);
+    ctx.lineTo(5, 22);
+    ctx.stroke();
+
+    ctx.fillStyle = '#a8743e';
+    ctx.beginPath();
+    ctx.roundRect(-6, 22, 12, 8, 2);
+    ctx.fill();
+
+    // Envelope with warm watercolor stripes
+    const envGrad = ctx.createRadialGradient(-8, -14, 4, 0, -10, 28);
+    envGrad.addColorStop(0, '#ffe38a');
+    envGrad.addColorStop(0.55, '#e85d44');
+    envGrad.addColorStop(1, '#9e281a');
+    ctx.fillStyle = envGrad;
+    ctx.beginPath();
+    ctx.moveTo(-7, 12);
+    ctx.bezierCurveTo(-28, -2, -26, -34, 0, -34);
+    ctx.bezierCurveTo(26, -34, 28, -2, 7, 12);
+    ctx.closePath();
+    ctx.fill();
+
+    // Center cream rib
+    ctx.fillStyle = 'rgba(255, 248, 224, 0.72)';
+    ctx.beginPath();
+    ctx.ellipse(0, -12, 7, 21, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  private paintSextantDial(ctx: CanvasRenderingContext2D, hw: number, hh: number): void {
+    ctx.save();
+    ctx.translate(0, -4);
+    this.drawRadialWash(ctx, 0, 0, hw * 0.88, hh * 0.82, [
+      [0, 'rgba(224, 198, 148, 0.72)'],
+      [0.65, 'rgba(235, 212, 172, 0.34)'],
+      [1, 'rgba(235, 212, 172, 0)'],
+    ]);
+
+    // Brass sundial base
+    const dialGrad = ctx.createRadialGradient(-6, -6, 3, 0, 4, 30);
+    dialGrad.addColorStop(0, '#fff0a4');
+    dialGrad.addColorStop(0.65, '#d69c32');
+    dialGrad.addColorStop(1, '#7c5212');
+    ctx.fillStyle = dialGrad;
+    ctx.beginPath();
+    ctx.arc(0, 4, 29, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = '#5e3d0d';
+    ctx.lineWidth = 1.6;
+    ctx.stroke();
+
+    ctx.fillStyle = '#fbf4e2';
+    ctx.beginPath();
+    ctx.arc(0, 4, 23, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Gnomon triangle & shadow
+    ctx.fillStyle = 'rgba(84, 62, 34, 0.26)';
+    ctx.beginPath();
+    ctx.moveTo(0, 4);
+    ctx.lineTo(18, 14);
+    ctx.lineTo(2, 10);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.fillStyle = '#a87420';
+    ctx.beginPath();
+    ctx.moveTo(-2, 8);
+    ctx.lineTo(0, -16);
+    ctx.lineTo(12, 6);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+  }
+
+  private paintPineOwlet(ctx: CanvasRenderingContext2D, hw: number, hh: number): void {
+    ctx.save();
+    ctx.translate(0, -4);
+    this.drawRadialWash(ctx, 0, 0, hw * 0.88, hh * 0.82, [
+      [0, 'rgba(134, 158, 206, 0.68)'],
+      [0.65, 'rgba(168, 186, 224, 0.32)'],
+      [1, 'rgba(168, 186, 224, 0)'],
+    ]);
+
+    // Pine twig
+    ctx.strokeStyle = '#5c3c22';
+    ctx.lineWidth = 6;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(-42, 24);
+    ctx.lineTo(42, 18);
+    ctx.stroke();
+
+    // Fluffy round owlet
+    const owGrad = ctx.createRadialGradient(-4, -4, 4, 0, 2, 26);
+    owGrad.addColorStop(0, '#b58760');
+    owGrad.addColorStop(0.65, '#825838');
+    owGrad.addColorStop(1, '#52341e');
+    ctx.fillStyle = owGrad;
+    ctx.beginPath();
+    ctx.ellipse(0, 2, 21, 22, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = '#f5e7cf';
+    ctx.beginPath();
+    ctx.ellipse(0, 7, 13, 14, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    for (const s of [-1, 1] as const) {
+      ctx.fillStyle = '#f8d24c';
+      ctx.beginPath();
+      ctx.arc(s * 7.5, -8, 6.2, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#1b1d22';
+      ctx.beginPath();
+      ctx.arc(s * 7.5, -8, 3.1, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.arc(s * 7.5 - 1.3, -9.3, 1.3, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    ctx.fillStyle = '#e08b28';
+    ctx.beginPath();
+    ctx.moveTo(-3, -3);
+    ctx.lineTo(3, -3);
+    ctx.lineTo(0, 4);
+    ctx.closePath();
+    ctx.fill();
+
+    this.drawSparkle(ctx, -32, -26, 3.2, '#fff0a8', 0.85);
+    this.drawSparkle(ctx, 30, -24, 3.4, '#fff0a8', 0.85);
+    ctx.restore();
+  }
+
+  private paintMoleculeRing(ctx: CanvasRenderingContext2D, hw: number, hh: number): void {
+    ctx.save();
+    ctx.translate(0, -4);
+    this.drawRadialWash(ctx, 0, 0, hw * 0.88, hh * 0.82, [
+      [0, 'rgba(164, 214, 248, 0.68)'],
+      [0.65, 'rgba(196, 228, 250, 0.32)'],
+      [1, 'rgba(196, 228, 250, 0)'],
+    ]);
+
+    const r = 23;
+    const pts: Array<[number, number]> = [];
+    for (let i = 0; i < 6; i++) {
+      const a = (i / 6) * Math.PI * 2 - Math.PI / 6;
+      pts.push([Math.cos(a) * r, Math.sin(a) * r]);
+    }
+
+    // Bonds
+    ctx.strokeStyle = '#3d6b94';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    for (let i = 0; i < 6; i++) {
+      const p0 = pts[i]!;
+      const p1 = pts[(i + 1) % 6]!;
+      ctx.moveTo(p0[0], p0[1]);
+      ctx.lineTo(p1[0], p1[1]);
+    }
+    ctx.stroke();
+
+    // Inner resonance ring
+    ctx.strokeStyle = 'rgba(72, 134, 188, 0.5)';
+    ctx.lineWidth = 1.6;
+    ctx.setLineDash([4, 3]);
+    ctx.beginPath();
+    ctx.arc(0, 0, 14, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    // Shaded atom nodes
+    for (let i = 0; i < 6; i++) {
+      const p = pts[i]!;
+      const isAlt = i % 2 === 0;
+      this.drawGlossyGem(
+        ctx,
+        p[0],
+        p[1],
+        isAlt ? 6.2 : 5.4,
+        isAlt ? '#b8e2ff' : '#ffb8a8',
+        isAlt ? '#3b82be' : '#df5840',
+        isAlt ? '#1a4268' : '#8c2212'
+      );
+    }
+    ctx.restore();
+  }
+
+  private paintLunarCapsule(ctx: CanvasRenderingContext2D, hw: number, hh: number): void {
+    ctx.save();
+    ctx.translate(0, -4);
+    this.drawRadialWash(ctx, 0, 0, hw * 0.9, hh * 0.86, [
+      [0, 'rgba(32, 46, 82, 0.92)'],
+      [0.64, 'rgba(54, 76, 124, 0.56)'],
+      [1, 'rgba(54, 76, 124, 0)'],
+    ]);
+
+    // Lunar horizon curve
+    ctx.fillStyle = 'rgba(202, 208, 222, 0.72)';
+    ctx.beginPath();
+    ctx.ellipse(0, 32, 44, 12, 0, Math.PI, Math.PI * 2);
+    ctx.fill();
+
+    // Lander legs
+    ctx.strokeStyle = '#d4a644';
+    ctx.lineWidth = 2.2;
+    ctx.beginPath();
+    ctx.moveTo(-12, 8);
+    ctx.lineTo(-22, 22);
+    ctx.moveTo(12, 8);
+    ctx.lineTo(22, 22);
+    ctx.stroke();
+
+    // Gold-foil descent stage
+    const baseGrad = ctx.createLinearGradient(-15, 0, 15, 12);
+    baseGrad.addColorStop(0, '#ffe47a');
+    baseGrad.addColorStop(0.5, '#d69926');
+    baseGrad.addColorStop(1, '#855810');
+    ctx.fillStyle = baseGrad;
+    ctx.beginPath();
+    ctx.roundRect(-15, -2, 30, 12, 3);
+    ctx.fill();
+
+    // Silver ascent cabin
+    const cabGrad = ctx.createLinearGradient(-12, -22, 12, -2);
+    cabGrad.addColorStop(0, '#ffffff');
+    cabGrad.addColorStop(0.6, '#d2d8e2');
+    cabGrad.addColorStop(1, '#8590a0');
+    ctx.fillStyle = cabGrad;
+    ctx.beginPath();
+    ctx.roundRect(-12, -21, 24, 19, 6);
+    ctx.fill();
+
+    this.drawGlossyGem(ctx, 0, -12, 4.5, '#d6f2ff', '#4c98d6', '#1e4a76');
+    this.drawSparkle(ctx, -34, -24, 2.8, '#ffe896', 0.9);
+    this.drawSparkle(ctx, 34, -20, 3.2, '#ffe896', 0.9);
+    ctx.restore();
+  }
+
+  private paintSignetSeal(ctx: CanvasRenderingContext2D, hw: number, hh: number): void {
+    ctx.save();
+    ctx.translate(0, -4);
+    this.drawRadialWash(ctx, 0, 0, hw * 0.88, hh * 0.82, [
+      [0, 'rgba(250, 224, 145, 0.65)'],
+      [0.65, 'rgba(250, 224, 145, 0.25)'],
+      [1, 'rgba(250, 224, 145, 0)'],
+    ]);
+
+    // Gold-trimmed swallowtail ribbons
+    ctx.fillStyle = '#2d4f8a';
+    ctx.beginPath();
+    ctx.moveTo(-14, 10);
+    ctx.lineTo(-22, 32);
+    ctx.lineTo(-10, 26);
+    ctx.lineTo(-2, 32);
+    ctx.lineTo(-4, 10);
+    ctx.closePath();
+    ctx.moveTo(4, 10);
+    ctx.lineTo(2, 32);
+    ctx.lineTo(10, 26);
+    ctx.lineTo(22, 32);
+    ctx.lineTo(14, 10);
+    ctx.closePath();
+    ctx.fill();
+
+    // Scalloped crimson wax seal
+    const waxGrad = ctx.createRadialGradient(-6, -8, 4, 0, 0, 28);
+    waxGrad.addColorStop(0, '#e34c54');
+    waxGrad.addColorStop(0.65, '#a61c26');
+    waxGrad.addColorStop(1, '#680e16');
+    ctx.fillStyle = waxGrad;
+    ctx.beginPath();
+    ctx.arc(0, -2, 26, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.strokeStyle = 'rgba(255, 198, 186, 0.38)';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(0, -2, 19.5, 0, Math.PI * 2);
+    ctx.stroke();
+
+    // Embossed mini gold crown inside wax
+    ctx.fillStyle = '#f5c656';
+    ctx.beginPath();
+    ctx.moveTo(-10, 5);
+    ctx.lineTo(-12, -8);
+    ctx.lineTo(-5, -1);
+    ctx.lineTo(0, -11);
+    ctx.lineTo(5, -1);
+    ctx.lineTo(12, -8);
+    ctx.lineTo(10, 5);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+  }
+
+  private paintHonorsMedal(ctx: CanvasRenderingContext2D, hw: number, hh: number): void {
+    ctx.save();
+    ctx.translate(0, -4);
+    this.drawRadialWash(ctx, 0, 0, hw * 0.88, hh * 0.82, [
+      [0, 'rgba(252, 228, 148, 0.7)'],
+      [0.65, 'rgba(252, 228, 148, 0.28)'],
+      [1, 'rgba(252, 228, 148, 0)'],
+    ]);
+
+    // Pleated crimson & navy V-ribbon
+    ctx.fillStyle = '#a82230';
+    ctx.beginPath();
+    ctx.moveTo(-18, -32);
+    ctx.lineTo(-6, -32);
+    ctx.lineTo(0, -8);
+    ctx.lineTo(-8, -8);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.fillStyle = '#254a84';
+    ctx.beginPath();
+    ctx.moveTo(18, -32);
+    ctx.lineTo(6, -32);
+    ctx.lineTo(0, -8);
+    ctx.lineTo(8, -8);
+    ctx.closePath();
+    ctx.fill();
+
+    // Gold medallion
+    const mGrad = ctx.createLinearGradient(-22, -12, 22, 28);
+    mGrad.addColorStop(0, '#fff2ad');
+    mGrad.addColorStop(0.45, '#e8b336');
+    mGrad.addColorStop(1, '#996812');
+    ctx.fillStyle = mGrad;
+    ctx.beginPath();
+    ctx.arc(0, 8, 22, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = '#754d0a';
+    ctx.lineWidth = 1.6;
+    ctx.stroke();
+
+    // Center star
+    this.drawSparkle(ctx, 0, 8, 11, '#fff6c4', 0.92);
+    this.drawSparkle(ctx, -28, -14, 3.2, '#f5bc38', 0.88);
+    this.drawSparkle(ctx, 28, -14, 3.2, '#f5bc38', 0.88);
+    ctx.restore();
   }
 }

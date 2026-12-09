@@ -1,4 +1,5 @@
 import { Container, Graphics, Sprite, Texture } from 'pixi.js';
+import { BOOK_TILT_RAD, BookPerspective } from '../physics/BookPerspective';
 import type { SharpenerState } from '../physics/SharpenerBody';
 
 interface DustFleck {
@@ -11,45 +12,51 @@ interface DustFleck {
   size: number;
 }
 
-// High-DPI 3x Canvas2D visual footprint (~62x40 centered on the 44x28 physics body)
-const VISUAL_W = 62;
-const VISUAL_H = 40;
+// Vertical portrait 3D footprint (~42x62 centered on the 32x48 vertical physics body)
+const VISUAL_W = 42;
+const VISUAL_H = 62;
 const CANVAS_PAD = 6;
 const HI_DPI_SCALE = 3;
 
 /**
- * Renders a tactile top-down 2.5D golden-yellow plastic-and-steel school sharpener
- * via a 3x high-DPI Canvas2D texture: rich 3D amber side bevels, molded finger grips,
- * deep conical pencil tunnel, brushed steel blade, countersunk slotted screw,
- * luminous dashed yellow selection halo, soft contact shadow, and paper-dust flecks.
+ * Renders a photorealistic vertical-portrait 3D golden-amber plastic-and-steel school sharpener
+ * via a 3x high-DPI Canvas2D sprite: extruded amber bevels, concave side finger grips,
+ * vertical recessed steel blade channel with countersunk slotted screw, shaded circular pencil
+ * entry bore at the front end (+Y), perspective projection via BookPerspective,
+ * directional contact shadow, and subtle paper-dust flecks (zero yellow dotted halo).
  */
 export class SharpenerRenderer {
   readonly root = new Container();
+  private perspective: BookPerspective;
   private trailLayer = new Graphics();
-  private haloLayer = new Graphics();
   private shadowSprite: Sprite;
   private bodyContainer = new Container();
   private bodySprite: Sprite;
   private flecks: DustFleck[] = [];
   private dustCooldownMs = 0;
-  private haloTime = 0;
-  private showLaunchHalo = true;
 
-  constructor() {
+  constructor(perspective: BookPerspective = new BookPerspective()) {
+    this.perspective = perspective;
+
     this.shadowSprite = new Sprite(this.createShadowTexture());
     this.shadowSprite.anchor.set(0.5);
     this.shadowSprite.scale.set(1 / 2);
 
-    this.bodySprite = new Sprite(this.createSharpenerTexture());
+    this.bodySprite = new Sprite(this.createVerticalSharpenerTexture());
     this.bodySprite.anchor.set(0.5);
     this.bodySprite.scale.set(1 / HI_DPI_SCALE);
     this.bodyContainer.addChild(this.bodySprite);
 
-    this.root.addChild(this.trailLayer, this.haloLayer, this.shadowSprite, this.bodyContainer);
+    this.root.addChild(this.trailLayer, this.shadowSprite, this.bodyContainer);
   }
 
-  setLaunchHaloVisible(visible: boolean): void {
-    this.showLaunchHalo = visible;
+  setBookPerspective(perspective: BookPerspective): void {
+    this.perspective = perspective;
+  }
+
+  /** Retained as a silent no-op for caller compatibility; active yellow halo is removed. */
+  setLaunchHaloVisible(_visible: boolean): void {
+    // Intentionally empty: photorealistic sharpener relies on contact shadow & hand framing.
   }
 
   private createShadowTexture(): Texture {
@@ -67,16 +74,15 @@ export class SharpenerRenderer {
     ctx.scale(scale, scale);
     ctx.translate(w * 0.5, h * 0.5);
 
-    // Layered soft contact shadow
     const layers = [
-      { expand: 6, alpha: 0.14 },
-      { expand: 3, alpha: 0.2 },
-      { expand: 0, alpha: 0.28 },
+      { expand: 6, alpha: 0.12 },
+      { expand: 3, alpha: 0.19 },
+      { expand: 0, alpha: 0.27 },
     ];
     for (const layer of layers) {
       const rw = VISUAL_W + layer.expand * 2;
       const rh = VISUAL_H + layer.expand * 2;
-      ctx.fillStyle = `rgba(26, 17, 9, ${layer.alpha})`;
+      ctx.fillStyle = `rgba(24, 15, 8, ${layer.alpha})`;
       ctx.beginPath();
       ctx.roundRect(-rw * 0.5, -rh * 0.5, rw, rh, 8 + layer.expand);
       ctx.fill();
@@ -85,7 +91,7 @@ export class SharpenerRenderer {
     return Texture.from(canvas);
   }
 
-  private createSharpenerTexture(): Texture {
+  private createVerticalSharpenerTexture(): Texture {
     const cw = VISUAL_W + CANVAS_PAD * 2;
     const ch = VISUAL_H + CANVAS_PAD * 2;
     const canvas = document.createElement('canvas');
@@ -97,185 +103,189 @@ export class SharpenerRenderer {
     ctx.scale(HI_DPI_SCALE, HI_DPI_SCALE);
     ctx.translate(cw * 0.5, ch * 0.5);
 
-    const hw = VISUAL_W * 0.5; // 31
-    const hh = VISUAL_H * 0.5; // 20
-    const topL = -hw; // -31
-    const topT = -hh; // -20
-    const topR = hw - 7; // +24 (55px wide top face)
-    const topB = hh - 7; // +13 (33px tall top face)
-    const topW = topR - topL;
-    const topH = topB - topT;
+    const hw = VISUAL_W * 0.5; // 21
+    const hh = VISUAL_H * 0.5; // 31
+    // Glossy top face occupies (-21, -31) .. (+15, +24), while 3D extruded bevel walls
+    // extend right/down to (+21, +31).
+    const topL = -hw;
+    const topT = -hh;
+    const topR = hw - 6; // +15
+    const topB = hh - 7; // +24
+    const topW = topR - topL; // 36
+    const topH = topB - topT; // 55
 
-    // 1. Deepest lower-right 3D extruded wall (#8d5204 -> #6e3e02)
+    // 1. Deepest lower-right 3D extruded wall (#935504 -> #683802)
     const wallGrad = ctx.createLinearGradient(topL, topT, hw, hh);
-    wallGrad.addColorStop(0, '#b36e08');
-    wallGrad.addColorStop(0.55, '#8d5204');
-    wallGrad.addColorStop(1, '#6c3c02');
+    wallGrad.addColorStop(0, '#b56d08');
+    wallGrad.addColorStop(0.55, '#935504');
+    wallGrad.addColorStop(1, '#683802');
     ctx.fillStyle = wallGrad;
     ctx.beginPath();
     ctx.moveTo(topL + 5, topB - 2);
     ctx.lineTo(topR - 2, topT + 5);
-    ctx.lineTo(hw - 1, topT + 9);
-    ctx.quadraticCurveTo(hw, topT + 11, hw, topT + 14);
+    ctx.lineTo(hw - 0.5, topT + 9);
     ctx.lineTo(hw, hh - 5);
     ctx.quadraticCurveTo(hw, hh, hw - 5, hh);
-    ctx.lineTo(topL + 9, hh);
+    ctx.lineTo(topL + 8, hh);
     ctx.quadraticCurveTo(topL + 5, hh, topL + 4, topB + 2);
     ctx.closePath();
     ctx.fill();
 
-    // 2. Angled lower 3D side bevel (#c9800a)
-    const botBevelGrad = ctx.createLinearGradient(0, topB - 2, 0, hh);
-    botBevelGrad.addColorStop(0, '#d99313');
-    botBevelGrad.addColorStop(1, '#a36407');
-    ctx.fillStyle = botBevelGrad;
+    // 2. Angled right 3D side bevel (#d48d0e -> #935504)
+    const rightBevel = ctx.createLinearGradient(topR - 1, 0, hw, 0);
+    rightBevel.addColorStop(0, '#d48d0e');
+    rightBevel.addColorStop(1, '#935504');
+    ctx.fillStyle = rightBevel;
+    ctx.beginPath();
+    ctx.moveTo(topR - 1, topT + 4);
+    ctx.lineTo(hw - 1, topT + 8);
+    ctx.lineTo(hw - 1, hh - 4);
+    ctx.lineTo(topR - 1, topB - 1);
+    ctx.closePath();
+    ctx.fill();
+
+    // 3. Angled lower 3D front bevel (#c9800a -> #7e4703) where pencil bore sits
+    const botBevel = ctx.createLinearGradient(0, topB - 1, 0, hh);
+    botBevel.addColorStop(0, '#d48d0e');
+    botBevel.addColorStop(1, '#7e4703');
+    ctx.fillStyle = botBevel;
     ctx.beginPath();
     ctx.moveTo(topL + 4, topB - 1);
     ctx.lineTo(topR - 1, topB - 1);
-    ctx.lineTo(hw - 2, hh - 2.5);
-    ctx.lineTo(topL + 8, hh - 1.5);
+    ctx.lineTo(hw - 2, hh - 2);
+    ctx.lineTo(topL + 8, hh - 1);
     ctx.closePath();
     ctx.fill();
 
-    // 3. Angled right 3D side bevel (+X face with pencil tunnel)
-    const rightBevelGrad = ctx.createLinearGradient(topR - 2, 0, hw, 0);
-    rightBevelGrad.addColorStop(0, '#d68f10');
-    rightBevelGrad.addColorStop(1, '#9c5d06');
-    ctx.fillStyle = rightBevelGrad;
-    ctx.beginPath();
-    ctx.moveTo(topR - 1, topT + 4);
-    ctx.lineTo(hw - 1.5, topT + 8);
-    ctx.lineTo(hw - 1.5, hh - 4);
-    ctx.lineTo(topR - 1, topB - 1);
-    ctx.closePath();
-    ctx.fill();
-
-    // 4. Main canary-gold top face (#ffe066 -> #f5ba20 -> #e09c12)
+    // 4. Glossy canary-gold top wedge face (#ffe978 -> #f6bd21 -> #d88c0c)
     const topGrad = ctx.createLinearGradient(topL, topT, topR, topB);
-    topGrad.addColorStop(0, '#ffe066');
-    topGrad.addColorStop(0.45, '#f7ca36');
-    topGrad.addColorStop(0.85, '#f5ba20');
-    topGrad.addColorStop(1, '#df9a12');
+    topGrad.addColorStop(0, '#ffe978');
+    topGrad.addColorStop(0.42, '#f8cc37');
+    topGrad.addColorStop(0.82, '#f6bd21');
+    topGrad.addColorStop(1, '#d88c0c');
     ctx.fillStyle = topGrad;
     ctx.beginPath();
     ctx.roundRect(topL, topT, topW, topH, 6);
     ctx.fill();
 
-    // Soft specular catchlight along top-left face
-    const catchGrad = ctx.createLinearGradient(topL, topT, topL + 16, topT + 14);
-    catchGrad.addColorStop(0, 'rgba(255, 248, 198, 0.75)');
-    catchGrad.addColorStop(1, 'rgba(255, 248, 198, 0)');
-    ctx.fillStyle = catchGrad;
+    // Crisp top-left catchlight sheen
+    const sheenGrad = ctx.createLinearGradient(topL, topT, topR, topT + 24);
+    sheenGrad.addColorStop(0, 'rgba(255, 252, 214, 0.78)');
+    sheenGrad.addColorStop(1, 'rgba(255, 252, 214, 0)');
+    ctx.fillStyle = sheenGrad;
     ctx.beginPath();
-    ctx.roundRect(topL + 1.5, topT + 1.5, topW - 4, topH * 0.45, 4.5);
+    ctx.roundRect(topL + 1.5, topT + 1.5, topW - 3, topH * 0.42, 4.5);
     ctx.fill();
 
-    // 5. Molded concave finger-grip grooves on top & bottom edges
-    const drawGripGroove = (gx: number, gy: number, gw: number, gh: number): void => {
-      const grooveGrad = ctx.createLinearGradient(0, gy, 0, gy + gh);
-      grooveGrad.addColorStop(0, '#a66808');
-      grooveGrad.addColorStop(0.65, '#c9800a');
-      grooveGrad.addColorStop(1, '#f4c542');
-      ctx.fillStyle = grooveGrad;
+    // 5. Sculpted concave finger-grip indents along left & right vertical flanks
+    const drawVerticalGrip = (gx: number, gy: number, gw: number, gh: number): void => {
+      const gGrad = ctx.createLinearGradient(gx, 0, gx + gw, 0);
+      gGrad.addColorStop(0, '#9e6006');
+      gGrad.addColorStop(0.6, '#c67d0b');
+      gGrad.addColorStop(1, '#f4c644');
+      ctx.fillStyle = gGrad;
       ctx.beginPath();
-      ctx.roundRect(gx, gy, gw, gh, gh * 0.5);
+      ctx.roundRect(gx, gy, gw, gh, gw * 0.5);
       ctx.fill();
     };
-    drawGripGroove(topL + 8, topT + 2.2, topW - 20, 3.0);
-    drawGripGroove(topL + 8, topB - 5.2, topW - 20, 3.0);
+    drawVerticalGrip(topL + 2.2, topT + 10, 3.0, topH - 20);
+    drawVerticalGrip(topR - 5.2, topT + 10, 3.0, topH - 20);
 
-    // 6. Deep shaded conical pencil-entry tunnel on +X face
-    const coneCx = hw - 5.2;
-    const coneCy = -3.0;
+    // 6. Shaded dark circular pencil-entry bore carved at bottom-front end (+Y)
+    const boreCx = (topL + topR) * 0.5 + 0.5;
+    const boreCy = hh - 4.6;
     ctx.save();
+    const boreGrad = ctx.createRadialGradient(
+      boreCx - 1.2,
+      boreCy - 1.0,
+      0.8,
+      boreCx,
+      boreCy,
+      9.2
+    );
+    boreGrad.addColorStop(0, '#100701');
+    boreGrad.addColorStop(0.46, '#3d2003');
+    boreGrad.addColorStop(0.84, '#874f05');
+    boreGrad.addColorStop(1, '#b5710a');
+    ctx.fillStyle = boreGrad;
     ctx.beginPath();
-    ctx.ellipse(coneCx, coneCy, 5.2, 8.6, 0, 0, Math.PI * 2);
-    const outerConeGrad = ctx.createRadialGradient(coneCx - 1, coneCy - 1, 1, coneCx, coneCy, 9);
-    outerConeGrad.addColorStop(0, '#140a01');
-    outerConeGrad.addColorStop(0.45, '#472603');
-    outerConeGrad.addColorStop(0.85, '#8c5306');
-    outerConeGrad.addColorStop(1, '#b8740b');
-    ctx.fillStyle = outerConeGrad;
+    ctx.ellipse(boreCx, boreCy, 8.6, 4.4, 0, 0, Math.PI * 2);
     ctx.fill();
 
-    // Inner dark tunnel core
+    // Deep circular inner tunnel
+    ctx.fillStyle = '#0e0601';
     ctx.beginPath();
-    ctx.ellipse(coneCx + 0.8, coneCy, 2.5, 4.4, 0, 0, Math.PI * 2);
-    ctx.fillStyle = '#120801';
+    ctx.ellipse(boreCx + 0.4, boreCy + 0.4, 4.4, 2.3, 0, 0, Math.PI * 2);
     ctx.fill();
 
-    // Subtle conical rim highlight
-    ctx.strokeStyle = 'rgba(255, 224, 128, 0.42)';
-    ctx.lineWidth = 1.0;
+    // Subtle upper rim highlight on bore bevel
+    ctx.strokeStyle = 'rgba(255, 224, 134, 0.45)';
+    ctx.lineWidth = 0.95;
     ctx.beginPath();
-    ctx.ellipse(coneCx, coneCy, 5.0, 8.4, 0, -Math.PI * 0.8, -Math.PI * 0.15);
+    ctx.ellipse(boreCx, boreCy, 8.4, 4.2, 0, Math.PI * 1.1, Math.PI * 1.9);
     ctx.stroke();
     ctx.restore();
 
-    // 7. Recessed amber pocket + dark shaving slot + brushed steel blade
-    const pL = topL + 12.5;
-    const pR = topR - 10.5;
-    const pT = topT + 6.2;
-    const pB = topB - 5.2;
+    // 7. Vertical recessed blade channel down the center
+    const chL = -11.5;
+    const chR = 5.5;
+    const chT = topT + 9.5;
+    const chB = topB - 9.5;
 
     // Recessed pocket shadow
     ctx.fillStyle = '#995f06';
     ctx.beginPath();
-    ctx.moveTo(pL - 1.2, pT - 1.0);
-    ctx.lineTo(pR + 1.2, pT + 0.2);
-    ctx.lineTo(pR + 1.2, pB + 0.6);
-    ctx.lineTo(pL - 1.2, pB + 1.2);
-    ctx.closePath();
+    ctx.roundRect(chL - 1.2, chT - 1.2, chR - chL + 2.4, chB - chT + 2.4, 2.2);
     ctx.fill();
 
-    // Dark shaving slot
-    ctx.fillStyle = '#291702';
+    // Sharp vertical-angled cutting slit (#191d24) along the left edge of the blade
+    ctx.fillStyle = '#191d24';
     ctx.beginPath();
-    ctx.moveTo(pL, pT);
-    ctx.lineTo(pR, pT + 1.0);
-    ctx.lineTo(pR, pT + 3.8);
-    ctx.lineTo(pL, pT + 3.0);
+    ctx.moveTo(chL, chT);
+    ctx.lineTo(chL + 3.2, chT);
+    ctx.lineTo(chL + 2.3, chB);
+    ctx.lineTo(chL, chB);
     ctx.closePath();
     ctx.fill();
 
-    // Brushed steel blade (#eef3f8 -> #c4ceda -> #8a95a3)
-    const bladeGrad = ctx.createLinearGradient(pL, pT + 2.5, pR, pB);
-    bladeGrad.addColorStop(0, '#eef3f8');
-    bladeGrad.addColorStop(0.5, '#d5dde7');
-    bladeGrad.addColorStop(1, '#8a95a3');
+    // High-contrast brushed stainless steel blade (#f3f7fb -> #8e98a6)
+    const bladeGrad = ctx.createLinearGradient(chL + 2, chT, chR, chB);
+    bladeGrad.addColorStop(0, '#f3f7fb');
+    bladeGrad.addColorStop(0.5, '#cfd8e3');
+    bladeGrad.addColorStop(1, '#8e98a6');
     ctx.fillStyle = bladeGrad;
     ctx.beginPath();
-    ctx.moveTo(pL, pT + 2.6);
-    ctx.lineTo(pR, pT + 3.6);
-    ctx.lineTo(pR, pB);
-    ctx.lineTo(pL, pB + 0.8);
+    ctx.moveTo(chL + 2.8, chT);
+    ctx.lineTo(chR, chT);
+    ctx.lineTo(chR, chB);
+    ctx.lineTo(chL + 2.0, chB);
     ctx.closePath();
     ctx.fill();
 
-    // Razor-sharp bevel edge along shaving slot
-    ctx.strokeStyle = '#47525e';
-    ctx.lineWidth = 1.4;
+    // Bright chamfered cutting edge
+    ctx.strokeStyle = '#3f4854';
+    ctx.lineWidth = 1.3;
     ctx.beginPath();
-    ctx.moveTo(pL + 0.3, pT + 2.8);
-    ctx.lineTo(pR - 0.3, pT + 3.8);
+    ctx.moveTo(chL + 2.8, chT + 0.4);
+    ctx.lineTo(chL + 2.1, chB - 0.4);
     ctx.stroke();
 
-    // Bright specular metallic streak across blade
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.92)';
+    // Diagonal metallic specular streak across steel blade
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.94)';
     ctx.lineWidth = 1.6;
     ctx.lineCap = 'round';
     ctx.beginPath();
-    ctx.moveTo(pL + 2.5, pT + 6.4);
-    ctx.lineTo(pR - 2.5, pT + 7.2);
+    ctx.moveTo(chL + 7.2, chT + 4.5);
+    ctx.lineTo(chL + 6.4, chB - 4.5);
     ctx.stroke();
 
-    // 8. Countersunk slotted silver retaining screw
-    const screwX = -4.2;
-    const screwY = -1.8;
+    // 8. Countersunk slotted metallic screw centered vertically on blade
+    const screwX = -2.2;
+    const screwY = -3.2;
     const screwR = 3.8;
-    ctx.fillStyle = '#4e5864';
+    ctx.fillStyle = '#47515c';
     ctx.beginPath();
-    ctx.arc(screwX, screwY, screwR + 0.6, 0, Math.PI * 2);
+    ctx.arc(screwX, screwY, screwR + 0.65, 0, Math.PI * 2);
     ctx.fill();
 
     const screwGrad = ctx.createRadialGradient(
@@ -294,23 +304,22 @@ export class SharpenerRenderer {
     ctx.arc(screwX, screwY, screwR, 0, Math.PI * 2);
     ctx.fill();
 
-    // Screw slot + subtle bright lip
-    ctx.strokeStyle = '#252a32';
+    ctx.strokeStyle = '#20252c';
     ctx.lineWidth = 1.35;
     ctx.lineCap = 'round';
     ctx.beginPath();
-    ctx.moveTo(screwX - 2.4, screwY - 1.5);
-    ctx.lineTo(screwX + 2.4, screwY + 1.5);
+    ctx.moveTo(screwX - 2.3, screwY - 1.5);
+    ctx.lineTo(screwX + 2.3, screwY + 1.5);
     ctx.stroke();
 
-    // 9. Crisp outer rims for definition
-    ctx.strokeStyle = 'rgba(176, 114, 9, 0.9)';
+    // 9. Crisp outer rims
+    ctx.strokeStyle = 'rgba(176, 114, 9, 0.92)';
     ctx.lineWidth = 1.1;
     ctx.beginPath();
     ctx.roundRect(topL, topT, topW, topH, 6);
     ctx.stroke();
 
-    ctx.strokeStyle = 'rgba(98, 56, 3, 0.88)';
+    ctx.strokeStyle = 'rgba(94, 52, 2, 0.9)';
     ctx.lineWidth = 1.25;
     ctx.lineJoin = 'round';
     ctx.beginPath();
@@ -318,7 +327,7 @@ export class SharpenerRenderer {
     ctx.lineTo(topL + 8, hh);
     ctx.lineTo(hw - 5, hh);
     ctx.quadraticCurveTo(hw, hh, hw, hh - 5);
-    ctx.lineTo(hw, topT + 11);
+    ctx.lineTo(hw, topT + 9);
     ctx.lineTo(topR - 1, topT + 3);
     ctx.stroke();
 
@@ -326,12 +335,13 @@ export class SharpenerRenderer {
   }
 
   emitStrikeBurst(x: number, y: number, angle: number): void {
+    const proj = this.perspective.projectPoint(x, y);
     for (let i = 0; i < 6; i++) {
       const spread = (Math.random() - 0.5) * 1.4;
       const spd = 0.6 + Math.random() * 1.4;
       this.flecks.push({
-        x: x - Math.cos(angle) * 16,
-        y: y - Math.sin(angle) * 16,
+        x: proj.x - Math.cos(angle) * 16,
+        y: proj.y - Math.sin(angle) * 16,
         vx: Math.cos(angle + Math.PI + spread) * spd,
         vy: Math.sin(angle + Math.PI + spread) * spd,
         life: 0,
@@ -342,57 +352,35 @@ export class SharpenerRenderer {
   }
 
   update(state: SharpenerState, dtMs: number): void {
-    this.haloTime += dtMs * 0.005;
-
+    const proj = this.perspective.projectPoint(state.x, state.y, state.elevation);
     const scaleFactor = state.outOfBounds
       ? Math.max(0.72, 1 - state.fallProgress * 0.28)
       : 1 + state.elevation * 0.035;
-    this.bodyContainer.position.set(
-      state.x,
-      state.y + (state.outOfBounds ? state.fallProgress * 18 : 0)
-    );
-    this.bodyContainer.rotation = state.angle + (state.outOfBounds ? state.fallProgress * 0.45 : 0);
-    this.bodyContainer.scale.set(scaleFactor);
-    this.bodyContainer.alpha = state.outOfBounds ? Math.max(0.2, 1 - state.fallProgress * 0.75) : 1;
 
-    // Luminous dashed yellow selection halo while idle/positioning
-    this.haloLayer.clear();
-    if (this.showLaunchHalo && !state.isMoving && !state.outOfBounds) {
-      const r = 44 + Math.sin(this.haloTime * 2.2) * 1.6;
-      const dashCount = 14;
-      const step = (Math.PI * 2) / dashCount;
-      const dashSpan = step * 0.54;
-      const rotOffset = this.haloTime * 0.35;
+    const fallY = state.outOfBounds ? state.fallProgress * 22 : 0;
+    const fallTilt = state.outOfBounds ? state.fallProgress * 0.45 : 0;
 
-      // Soft outer bloom pass
-      for (let i = 0; i < dashCount; i++) {
-        const a0 = i * step + rotOffset;
-        const a1 = a0 + dashSpan;
-        this.haloLayer
-          .moveTo(state.x + Math.cos(a0) * r, state.y + Math.sin(a0) * r)
-          .arc(state.x, state.y, r, a0, a1)
-          .stroke({ color: 0xffe84d, width: 6.5, cap: 'round', alpha: 0.22 });
-      }
-      // Crisp bright core dashes
-      for (let i = 0; i < dashCount; i++) {
-        const a0 = i * step + rotOffset;
-        const a1 = a0 + dashSpan;
-        this.haloLayer
-          .moveTo(state.x + Math.cos(a0) * r, state.y + Math.sin(a0) * r)
-          .arc(state.x, state.y, r, a0, a1)
-          .stroke({ color: 0xffe84d, width: 2.8, cap: 'round', alpha: 0.96 });
-      }
-    }
+    this.bodyContainer.position.set(proj.x, proj.y + fallY);
+    this.bodyContainer.rotation = state.angle + BOOK_TILT_RAD + fallTilt;
+    this.bodyContainer.scale.set(proj.scaleX * scaleFactor, proj.scaleY * scaleFactor);
+    this.bodyContainer.alpha = state.outOfBounds
+      ? Math.max(0.2, 1 - state.fallProgress * 0.75)
+      : 1;
 
-    // Soft feathered contact shadow reacting to book elevation or drop-off
+    // Soft directional contact shadow reacting to book elevation or drop-off
     const shadowOffset = state.outOfBounds ? 12 + state.fallProgress * 16 : 5 + state.elevation * 4.5;
     this.shadowSprite.position.set(
-      state.x + shadowOffset * 0.78,
-      state.y + shadowOffset + (state.outOfBounds ? state.fallProgress * 18 : 0)
+      proj.x + shadowOffset * 0.78,
+      proj.y + shadowOffset + fallY
     );
     this.shadowSprite.rotation = this.bodyContainer.rotation;
-    this.shadowSprite.scale.set((scaleFactor * 1.04) / 2);
-    this.shadowSprite.alpha = state.outOfBounds ? Math.max(0.12, 0.7 - state.fallProgress * 0.55) : 0.92;
+    this.shadowSprite.scale.set(
+      (proj.scaleX * scaleFactor * 1.04) / 2,
+      (proj.scaleY * scaleFactor * 1.04) / 2
+    );
+    this.shadowSprite.alpha = state.outOfBounds
+      ? Math.max(0.12, 0.7 - state.fallProgress * 0.55)
+      : 0.9;
 
     // Subtle paper dust flecks when sliding briskly
     if (state.speed > 3.2 && !state.outOfBounds) {
@@ -400,8 +388,8 @@ export class SharpenerRenderer {
       if (this.dustCooldownMs <= 0) {
         this.dustCooldownMs = 34;
         this.flecks.push({
-          x: state.x + (Math.random() - 0.5) * 14,
-          y: state.y + (Math.random() - 0.5) * 14,
+          x: proj.x + (Math.random() - 0.5) * 14,
+          y: proj.y + (Math.random() - 0.5) * 14,
           vx: -state.vx * 0.12 + (Math.random() - 0.5) * 0.3,
           vy: -state.vy * 0.12 + (Math.random() - 0.5) * 0.3,
           life: 0,

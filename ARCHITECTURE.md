@@ -38,11 +38,12 @@ Sharpner Game/
 │   │   └── FlickController.ts          # Dual-mode pointer controller (Footer Drag & Position vs Pull-Back Flick)
 │   ├── levels/
 │   │   ├── LandingEvaluator.ts         # Pure landing precedence & scoring/penalty/near-miss evaluator
-│   │   ├── levels.ts                   # 8 BOOK_LEVELS definitions (chapters, targets, text blocks, props, paperclips)
-│   │   └── types.ts                    # Level/target/obstacle/paper-theme TypeScript interfaces
+│   │   ├── levels.ts                   # 8 BOOK_LEVELS definitions (dense prose, multi-vignettes, diagrams, props)
+│   │   └── types.ts                    # Level, IllustrationTargetSpec (variant), BookDiagramSpec, paper-theme types
 │   ├── physics/
+│   │   ├── BookPerspective.ts          # 3/4 keystone foreshortening, -1.26° tilt, +20px spine dip, unprojectPoint()
 │   │   ├── BookSurfaceModel.ts         # BOOK_BOUNDS, FOOTER_LAUNCH_Y/RAIL constants, 3D book-arch height & slope math
-│   │   └── SharpenerBody.ts            # Matter.js world, 120Hz sub-stepper, flick impulse, anisotropic friction, OOB latch
+│   │   └── SharpenerBody.ts            # Matter.js world, 32x48 vertical body, 120Hz sub-stepper, anisotropic drag, OOB latch
 │   ├── platform/
 │   │   ├── PlatformBridge.ts           # PlatformTarget union & PlatformBridge lifecycle/ads/storage/audio contract
 │   │   ├── createPlatformBridge.ts     # Compile-time __TARGET_PLATFORM__ factory (enables tree-shaking)
@@ -51,19 +52,19 @@ Sharpner Game/
 │   │   ├── CrazyGamesAdapter.ts        # CrazyGames SDK v3 wrapper (midgame/rewarded ads, cloud data + fallback)
 │   │   └── YouTubeAdapter.ts           # YouTube Playables ytgame wrapper (firstFrameReady, gameReady, sendScore, saveData)
 │   ├── render/
-│   │   ├── DeskSceneRenderer.ts        # Layer 0: charcoal-slate planks, top-right lamp dome & light cone, pencils, notepad
-│   │   ├── BookRenderer.ts             # Layers 1-2: hardcover, curved leaves, paper grain, curvature, text, FOOTER AREA, props
-│   │   ├── StoryIllustrationRenderer.ts# Layer 1: 8 vector storybook scenes + hover/proximity (> 0.45) frame feedback
-│   │   ├── SharpenerRenderer.ts        # Layer 3: 54x34 3D-beveled canary-gold sharpener, yellow dashed halo, shadow, dust
-│   │   ├── HandRenderer.ts             # Layer 4: articulated wrist/hand silhouette, trajectory dots, curved Force/Angle gauge
-│   │   └── PageTurnOverlay.ts          # Layer 4/5: 520ms cubic-eased 2.5D turning page leaf with shadow & spine curl
+│   │   ├── DeskSceneRenderer.ts        # Layer 0: charcoal-slate planks, top-left lamp base, right lamp cone, pencils, notepad
+│   │   ├── BookRenderer.ts             # Layers 1-2: tilted curved book, arch gradient, borderless prose & diagrams, crimson rail
+│   │   ├── StoryIllustrationRenderer.ts# Layer 1: variant-aware 2x painterly vignettes + BookPerspective hover/proximity frames
+│   │   ├── SharpenerRenderer.ts        # Layer 3: 42x62 3x vertical golden sharpener (no dotted halo), shadow, dust
+│   │   ├── HandRenderer.ts             # Layer 4: spring-damper 3-joint right hand, trajectory dots, curved Force/Angle gauge
+│   │   └── PageTurnOverlay.ts          # Layer 4/5: 520ms cubic-eased 2.5D turning page leaf projected onto tilted spread
 │   └── ui/
-│       ├── HudOverlay.ts               # Layer 5: emblem, Level/Points card, utility bar, 4 top-right pills, bottom telemetry
-│       ├── TutorialHint.ts             # Page 1 animated pull-back sketch cue positioned at y: -46 above sharpener
+│       ├── HudOverlay.ts               # Layer 5: 2x emblem, Level/Points card, utility bar, 4 3D-icon pills, bottom telemetry
+│       ├── TutorialHint.ts             # Page 1 animated pull-back sketch cue positioned at y: -48 above sharpener
 │       ├── IndexOverlay.ts             # Two-page modal Table of Contents (stars, brass clips, streak, chapter jump)
 │       └── ReportCardOverlay.ts        # End-of-book modal report card (A+/A/B+/PASS grade, stats, replay/index)
 └── tests/
-    └── v2-logic.test.ts                # 4 suites, 28 unit tests covering evaluator, geometry invariants, surface, physics
+    └── v2-logic.test.ts                # 5 suites, 31 unit tests (evaluator, geometry/diagrams, surface, perspective, physics)
 ```
 
 ---
@@ -88,10 +89,10 @@ Sharpner Game/
 - **`YouTubeAdapter.ts` (`extends WebAdapter`)**: Wraps `window.ytgame` (`system.isAudioEnabled()`, `onAudioEnabledChange`, `onPause`, `onResume`; idempotent `firstFrameReady()` and `gameReady()`; `ads?.requestInterstitialAd/requestRewardedAd`; `engagement?.sendScore({ value })` clamped `>= 0`; `game.saveData/loadData` gated on `IN_PLAYABLES_ENV` with `localStorage` fallback).
 
 ### Verified Portal Bundle Outputs & Invariants
-Verified post-UI-polish outputs (`npm run build:*`):
-- `dist/poki`: `769,085 B` (`751.06 KiB`) uncompressed | `229,036 B` (`223.67 KiB`) gzipped (Poki limit `< 5–8 MB`).
-- `dist/crazygames`: `769,627 B` (`751.59 KiB`) uncompressed | `229,179 B` (`223.81 KiB`) gzipped (CrazyGames limit `<= 50 MB`).
-- `dist/youtube`: `769,309 B` (`751.28 KiB`) uncompressed | `229,113 B` (`223.74 KiB`) gzipped (YouTube Playables limit `< 15 MiB`).
+Verified post-Wave 1–2 outputs (`npm run build:*`, 11 files per portal dir):
+- `dist/poki`: `837,101 B` (`817.48 KiB`) uncompressed | `246,974 B` (`241.19 KiB`) gzipped (Poki limit `< 5–8 MB`).
+- `dist/crazygames`: `837,643 B` (`818.01 KiB`) uncompressed | `247,119 B` (`241.33 KiB`) gzipped (CrazyGames limit `<= 50 MB`).
+- `dist/youtube`: `837,325 B` (`817.70 KiB`) uncompressed | `247,084 B` (`241.29 KiB`) gzipped (YouTube Playables limit `< 15 MiB`).
 - **Invariants**:
   - All portal `index.html` files load their respective SDK `<script>` at `L4` (`head-prepend`) before `./assets/index-*.js` and `./assets/index-*.css`.
   - All asset paths use relative `./assets/...` (`base: './'`).
@@ -126,23 +127,22 @@ Verified post-UI-polish outputs (`npm run build:*`):
    - `worldProps`: High-DPI Canvas2D circular dark-metallic top-left desk lamp base (`leftLampBaseTex` via `Texture.from(canvas)`, outside `BOOK_BOUNDS.x = 120`); top-right study-lamp dome (`(1145, 16)`, `rotation = -0.42`) casting smooth Canvas2D radial/conic light gradients; two wooden pencils on the left (`(56, 544)` and `(76, 520)`); and a shaded spiral notepad + tilted blue pen at `(1224, 558)` strictly below `y = 360`.
 
 2. **Layers 1–2 — `BookRenderer` (`src/render/BookRenderer.ts`) & `StoryIllustrationRenderer` (`src/render/StoryIllustrationRenderer.ts`)**:
-   - **`BookRenderer.root` internal z-order (9 children)**: `coverLayer` → `pagesLayer` → `markingsLayer` → `textLayer` → `textHighlightGfx` → `illustrationRenderer.root` → `propsLayer` → `paperclipGfx` → `knockablesLayer`.
-   - **Hardcover & Spread**: Driven by `BOOK_BOUNDS` (`x: 120, y: 66, width: 1040, height: 588, spineX: 640, rightEdge: 1160, bottomEdge: 654`) and `surfaceModel.getSideThickness()`. Renders deep desk shadow (`0x0b0d12`), teal cloth hardcover (`0x2c6b82` / `0x1c4657`), multi-leaf curved page stacks, deterministic `256x256` LCG `paperGrainTexture`, smooth Canvas2D open-book arch & spine-crease gradient texture (`archShadingTexture`, destroyed with `.destroy(true)` on redraw), masked right-page lamp glow (`pageLampMask`), and center stitched spine crease.
-   - **`FOOTER AREA` Launch Rail & Markings**: Luminous crimson neon horizon rail at `FOOTER_LAUNCH_Y = 596` (`0xb91c1c` bloom -> `0xef4444` core -> `0xffe4e6` hot filament across `FOOTER_RAIL_MIN_X..FOOTER_RAIL_MAX_X` = `184..1096`), with bold crisp white `FOOTER AREA` text (`0xfbf6ea`, `0x1a1e26` outline, soft shadow) centered above it.
-   - **Text Paragraphs & Themes**: `redrawTextBlocks` renders borderless `14px` serif prose (`wordWrap: true`) directly onto the sunlit parchment (no tan backing cards). `highlightTextBlock(id)` flashes `0xef4444` fill / `0xdc2626` border on penalty. `drawThemeMarkings` renders `'ruled'`, `'lab'`, `'grid'`, `'storybook'`, and `'sketch'` backgrounds.
-   - **Props & Knockables**: Static `drawTapePatch`, `drawEraser`, `drawRuler`, bobbing brass `renderPaperclip`, and leak-free `renderKnockables` (`removeChildren().forEach(c => c.destroy({ children: true }))`) for `'pencil'` (`118x12`) and `'cube'` (`24x24`).
-   - **`StoryIllustrationRenderer`**: Clears `artLayer` (`destroy({ children: true })`) and destroys prior `Texture` instances (`tex.destroy(true)`) on `setIllustrations()`. Renders 2x offscreen Canvas2D painterly textures (`Texture.from(canvas)`) with soft feathered watercolor washes fading smoothly to `alpha = 0` for all 8 kinds (`cat`, `glider`, `compass`, `owl`, `atom`, `rocket`, `crown`, `trophy`) with zero idle borders or debug point labels. `updateFeedback` shows a pulsing golden (`0xe8b93a`) or emerald-green (`0x34a853`) frame only when `isHovering` or `proximity > 0.45`.
+   - **`BookRenderer.root` internal z-order (10 children)**: `coverLayer` → `pagesLayer` → `markingsLayer` → `textLayer` → `diagramsLayer` → `textHighlightGfx` → `illustrationRenderer.root` → `propsLayer` → `paperclipGfx` → `knockablesLayer`.
+   - **Tilted 3/4 Keystone Hardcover & Curved Spread (`setBookPerspective`)**: Driven by `BookPerspective.projectPoint(...)` sampled across `BOOK_BOUNDS` (`20` steps per page) and `surfaceModel.getSideThickness()`. Renders deep desk shadow (`0x0b0d12`), teal cloth hardcover (`0x2c6b82` / `0x1c4657`) with spine notches, multi-leaf curved cream page stacks hugging the `+20px` spine dip and `-10px` arch crest, spread clip mask (`paperGrainTexture`, smooth Canvas2D `archShadingTexture` destroyed via `.destroy(true)` on redraw, and sunlit right-page `pageLampTexture`), and curved stitched spine crease.
+   - **Curved Crimson `FOOTER AREA` Neon Rail**: Multi-pass soft glow strokes (`width: 24/13/6`, `0xdc2626`/`0xef4444`) and bright core (`width: 2.6`) + hot filament (`width: 1.2`, `0xffe4e6` across `184..1096`) sampled along the exact projected `FOOTER_LAUNCH_Y = 596` curve so the glow follows the `+20px` spine dip cleanly, with bold crisp white `FOOTER AREA` text rotated by `BOOK_TILT_RAD`.
+   - **Borderless Prose, Diagrams & Props**: `redrawTextBlocks` projects `4–5` line serif prose (`wordWrap: true`, rotated by `proj.slopeAngleRad * 0.45`) directly onto sunlit parchment (no rectangular boxes); `highlightTextBlock(id)` flashes a projected red polygon on penalty. `diagramsLayer` (`redrawDiagrams`) renders borderless ink/watercolor educational schematics (`BookDiagramSpec` across `15` `BookDiagramKind`s) directly on parchment. `drawThemeMarkings` projects `'ruled'`, `'lab'`, `'grid'`, `'storybook'`, and `'sketch'` rulings; static obstacles, bobbing brass `renderPaperclip`, and leak-free `renderKnockables` (`destroy({ children: true })`) all project through `BookPerspective`.
+   - **`StoryIllustrationRenderer`**: Clears `artLayer` (`destroy({ children: true })`) and destroys prior `Texture` instances (`tex.destroy(true)`). Renders variant-aware `2x` offscreen Canvas2D painterly textures (`Texture.from(canvas)`) across all 8 primary plates and 9 secondary inset vignettes with soft feathered `alpha = 0` edges, subtle italic `spec.caption` labels, and zero idle borders. Positions/scales each sprite via `perspective.projectPoint(spec.x, spec.y)` (`rotation = proj.slopeAngleRad * 0.45`) and projects `updateFeedback` emerald/gold hover/proximity (`> 0.45`) frames to match.
 
 3. **Layer 3 — `SharpenerRenderer` (`src/render/SharpenerRenderer.ts`)**:
-   - Child order: `trailLayer` → `haloLayer` → `shadowLayer` → `bodyContainer`.
-   - `62x40` (`VISUAL_W = 62, VISUAL_H = 40`) 3x high-DPI offscreen Canvas2D sprite centered on the `44x28` physics body with rich golden-amber gradients (`#ffe066` -> `#f5ba20` -> `#c9800a` -> `#8d5204`), concave finger-grip grooves, shaded `+X` conical tunnel, brushed steel blade (`#eef3f8` -> `#8a95a3`) with razor bevel, and countersunk slotted silver screw.
-   - Renders `14` rotating curved yellow dashes (`r = 44`, `0xffe84d`) when idle/aiming on the footer, dynamic elevation/OOB drop shadows, `emitStrikeBurst` backward dust flecks, and sliding paper dust (`state.speed > 3.2`).
+   - Child order: `trailLayer` → `shadowSprite` → `bodyContainer` (**zero yellow dotted halo**; `setLaunchHaloVisible` retained only as an empty no-op).
+   - `42x62` (`VISUAL_W = 42, VISUAL_H = 62`) `3x` high-DPI offscreen Canvas2D **vertical portrait** sprite centered on the `32x48` physics body: extruded amber 3D bevels (`#d48d0e -> #935504 -> #683802`), glossy top face (`#ffe978 -> #f6bd21 -> #d88c0c`), concave side finger grips, vertical recessed brushed steel blade channel (`#f3f7fb -> #8e98a6`) + dark cutting slit + countersunk slotted screw, and shaded circular pencil-entry bore at `+Y`.
+   - `update(state, dtMs)` projects position, scale (`proj.scaleX` / `proj.scaleY`), tilt (`state.angle + BOOK_TILT_RAD`), directional contact shadow, `emitStrikeBurst`, and paper dust (`state.speed > 3.2`) via `BookPerspective`.
 
 4. **Layer 4 — `HandRenderer` (`src/render/HandRenderer.ts`) & `PageTurnOverlay` (`src/render/PageTurnOverlay.ts`)**:
-   - **`HandRenderer`**: Child order `guideGfx` → `rippleGfx` → `handShadowGfx` → `handRig` → `gaugeBadge`.
-     - Scaled tabletop-proportioned (`~1.75x`) 2x-DPI Canvas2D articulated hand rig (`handOffsetBack = 76 + cockPower * 16 - snapAmount * 14`, cached textures with zero per-frame GPU leaks): shaded palm/wrist, curled lower fingers, opposing thumb, and two-segment index finger snapping forward over `105ms` (`1 - (1 - t)^3`) on `triggerSnapFlick`.
-     - **Curved Segmented Force & Angle Gauge**: Every `.arc()` routes through `strokeArc()` (preceded by `.moveTo()`). Centered at `gaugeCx = clamp(sx, 140, 1140)`, `gaugeCy = max(175, sy - 72)` (`arcRadius = 104`, `bandWidth = 22`, spanning `-0.82*PI` to `-0.18*PI`) with dark chocolate-charcoal housing (`#241c14`), gradient sweep (`#e85226` -> `#f5a623` -> `#4ade58`), radial ticks, sculpted 3D bright green chevron (`#68ff4d`), and nested `134x48` dark pill (`0x1f2421`, `alpha: 0.94`, `0xd9b15f` border) showing Force tier and signed `Angle: X°` (`[-180, 180]`, matching `FlickController`).
-   - **`PageTurnOverlay`**: `520ms` cubic ease-in-out turning leaf sweeping `theta` `0 -> PI` across `BOOK_BOUNDS` with dynamic cast shadow, foreshortened trapezoid page, and spine-fold curl bar; calls `onMidpoint()` at `t >= 0.5` and `onComplete()` at `rawT >= 1`.
+   - **`HandRenderer`**: Child order `guideGfx` → `rippleGfx` → `shadowRig` → `handRig` → `gaugeBadge`.
+     - Full ergonomic bottom-right `2x` Canvas2D right hand (`WRIST_NATURAL_ANGLE = -1.92`, `scale: 1.06`, `offsetBack = 62 + tension * 15` / `68 - releasePos * 14`, biased wrist slant): warm subsurface palm/thenar shading, tucked lower fingers, counter-bracing thumb + nail, relaxed cradle poise during `'reposition'`, and a **3-segment articulated Index Finger (`MCP -> PIP -> DIP`)** driven by **`FlickFingerPhysics`** (second-order spring-damper solver: pull tension `omega = 26, zeta = 0.88`, `contactLiftPx` shadow lift; release whip & harmonic recoil `omega = 34, zeta = 0.42`, retracting over `450ms`).
+     - **Curved Segmented Force & Angle Gauge**: Projected via `BookPerspective`, with every `.arc()` routed through `strokeArc()` (`.moveTo()` first). Centered at `gaugeCx = clamp(sx, 140, 1140)`, `gaugeCy = max(175, sy - 72)` (`arcRadius = 104`, `bandWidth = 22`, spanning `-0.82*PI` to `-0.18*PI`) with dark chocolate-charcoal housing (`#241c14`), gradient sweep (`#e85226 -> #f5a623 -> #4ade58`), radial ticks, sculpted 3D bright green chevron (`#68ff4d`), and nested `134x48` dark pill (`0x1f2421`, `alpha: 0.94`, `0xd9b15f` border) showing Force tier and signed `Angle: X°` (`[-180, 180]`, matching `FlickController`).
+   - **`PageTurnOverlay`**: `520ms` cubic ease-in-out turning leaf sweeping `theta` `0 -> PI` across `BOOK_BOUNDS`, with `setBookPerspective(p)` projecting turning-leaf corners, cast shadow, and spine-fold curl bar onto the tilted curved spread; calls `onMidpoint()` at `t >= 0.5` and `onComplete()` at `rawT >= 1`.
 
 5. **Layer 5 — UI & Modals (`src/ui/*`)**:
    - **`HudOverlay`**:
@@ -174,7 +174,7 @@ Verified post-UI-polish outputs (`npm run build:*`):
 - **Brass Paperclip Bonus**: Touching a level's paperclip (`clipDist <= 26`, not OOB) immediately pushes `level.id` into `progress.collectedClips`, grants `+25` coins, persists, and guards against repeat farming across `R` resets.
 - **Persistence (`SavedProgress`)**: Stored as JSON under `SAVE_KEY = 'sharpner_v2_progress_v1'` (`highestLevelIndex`, `bestStarsByLevel`, `collectedClips`, `bestStreak`, `totalPoints`, `coins`).
 - **Inputs**:
-  - Canvas pointer (`FlickController` + `stageTapCatcher` for tap-to-retry on `'lost'` or tap-to-advance on `'won'`).
+  - Canvas pointer (`FlickController` with `unproject: (wx, wy) => this.perspective.unprojectPoint(wx, wy)` applied in `toWorld(ev)` so tilted/curved screen drags track 1:1 in canonical space + `stageTapCatcher` for tap-to-retry on `'lost'` or tap-to-advance on `'won'`). `tutorialHint.showAt(...)` and `floatingCallout` coordinates project via `perspective.projectPoint(...)`.
   - Keyboard: `R` resets attempt, `Space` retries when `'lost'`, `I` / `Escape` toggles `IndexOverlay` (ignored while `'turning'`).
 
 ---
@@ -186,11 +186,18 @@ Verified post-UI-polish outputs (`npm run build:*`):
 - **Page Thickness & Height**: `pageProgress` is clamped to `[0.05, 0.95]`. `getSideThickness()` computes `left = 0.25 + 0.75 * p`, `right = 0.25 + 0.75 * (1 - p)`. `computeHeight(x, y)` models gutter rise and outer droop via `archProfile = max(0, (1 - exp(-u * 6.2)) - 0.16 * u^2.2)` scaled by `(0.45 + 0.85 * stackWeight) * (1 - 0.05 * ny^2)`.
 - **Surface Sampling**: `sampleSurface(x, y)` uses finite difference (`eps = 2`, scaled by `115`) for `slopeX` and `slopeY`, detects `inSpineValley = |x - 640| < 18`, and returns `friction = 0.032 + spineDrag` (`0.012 * (1 - dist / 18)` inside valley).
 
+### `BookPerspective` (`src/physics/BookPerspective.ts`)
+- **Exports**: `BOOK_TILT_RAD = -0.022` (~ `-1.26°` desk rest tilt), interface `ProjectedBookPoint` (`x`, `y`, `scaleX`, `scaleY`, `spineDipY`, `slopeAngleRad`), and class `BookPerspective`.
+- **Curvature & Foreshortening**:
+  - `getPageCurveOffsetY(bx, by)`: Models `+20px` downward V/U-dip at the central spine (`20 * exp(-u * 6.0)`), `-10px` upward mid-page arch crest (`archBell` modulated by `surfaceModel.getSideThickness()`), and `+2px` outer-edge return (`2 * u^3`).
+  - `projectPoint(bx, by, elevation = 0)`: Applies 3/4 trapezoidal keystone foreshortening (`scaleX = 0.90 + 0.15 * ny`, `scaleY = 0.92 + 0.10 * ny`, quadratic `perspY`), adds `spineDipY - elevation * 8`, rotates around `(640, 368)` by `BOOK_TILT_RAD`, and computes finite-difference local paper slope `slopeAngleRad` (clamped `[-0.14, 0.14]`).
+  - `unprojectPoint(vx, vy)`: Inverts `-BOOK_TILT_RAD` around `(640, 368)` and solves 6 fixed-point/quadratic inverse iterations for canonical `(bx, by)` (`< 0.05px` error across `BOOK_BOUNDS` and `FOOTER_LAUNCH_Y`).
+
 ### `SharpenerPhysicsWorld` (`src/physics/SharpenerBody.ts`)
-- **Simulation**: `SHARPENER_SIZE = { width: 44, height: 28 }`, Matter.js `gravity: 0`, `positionIterations: 12`, `velocityIterations: 10` (prevents `Force 2X` `2.0x` tunneling through 22px rulers), `FIXED_DT_MS = 1000 / 120`, `MAX_FRAME_DT_MS = 50`.
+- **Simulation**: **Vertical portrait** `SHARPENER_SIZE = { width: 32, height: 48 }` (`density: 0.00176` preserving `~2.70` mass), Matter.js `gravity: 0`, `positionIterations: 12`, `velocityIterations: 10` (prevents `Force 2X` `2.0x` tunneling through 22px rulers), `FIXED_DT_MS = 1000 / 120`, `MAX_FRAME_DT_MS = 50`.
 - **Forces & Friction**: `SLOPE_GRAVITY_STRENGTH = 0.00058`, `COULOMB_PAPER_DECEL = 0.0115`, `STOP_SPEED_THRESHOLD = 0.055`, `STOP_ANGULAR_THRESHOLD = 0.003`.
   - Flick impulse: `clampedPower = clamp(power, 0.05, 1)`, `shapedPower = 0.34 * p + 0.66 * p^1.2`, `maxImpulse = 0.45`, `impulseMag = shapedPower * 0.45 * forceMult`, applied off-center at `leverArm = clamp(spinBias, -1, 1) * 10`.
-  - Anisotropic paper drag: `1 + 0.18 * (|vSide| / speed)` combined with viscous damping (`1 - 0.0045 * patchMult * activeFrictionScale`) and angular damping (`1 - 0.028 * patchMult`).
+  - Vertical-oriented anisotropic paper drag (`lengthAxis = (-sinA, cosA)`, `broadAxis = (cosA, sinA)`): `1 + 0.18 * (|vSide| / speed)` combined with viscous damping (`1 - 0.0045 * patchMult * activeFrictionScale`) and angular damping (`1 - 0.028 * patchMult`).
 - **OOB Fall Latch**: Entering `sample.outOfBounds` latches `outOfBoundsFlag = true`, `isMovingFlag = true`, and `lastSurface.outOfBounds = true`, advancing `fallProgress` over `420ms` (`vy = vy * 0.96 + 0.14`) until `fallProgress >= 1` stops the body (prevents top-edge overshoots from re-entering play).
 
 ### `FlickController` (`src/input/FlickController.ts`)
@@ -230,7 +237,7 @@ Verified post-UI-polish outputs (`npm run build:*`):
 
 ## 8. Level Data Architecture (`BOOK_LEVELS`)
 
-Defined in `src/levels/levels.ts` using types from `src/levels/types.ts`. All levels start on `FOOTER_LAUNCH_Y` (`y = 596`) and enforce zero AABB overlap between text blocks and illustrations and zero SAT oriented-box overlap between rulers/erasers and text blocks (with tighter obstacle-to-text clearances on Level 5 `~14px` and Level 8 `~5.3px`).
+Defined in `src/levels/levels.ts` using types from `src/levels/types.ts`. All levels start on `FOOTER_LAUNCH_Y` (`y = 596`), feature 4–5 line printed prose columns (`<= 44` chars/line), 2–3 vignette `illustrations[]` (`variant`-dispatched), and 1–3 educational `diagrams[]` (`BookDiagramSpec` across `15` `BookDiagramKind`s). Invariants enforce zero AABB overlap between text blocks, illustrations, and diagrams, and zero SAT oriented-box overlap between rulers/erasers and text blocks.
 
 | Ch | Title (`subjectTitle`) | Theme | `pageProgress` | Illustration (`kind`) | Points / Coins | `parTimeSeconds` | Obstacles & Hazards | Paperclip |
 | :---: | :--- | :--- | :---: | :--- | :---: | :---: | :--- | :--- |
@@ -249,16 +256,18 @@ Defined in `src/levels/levels.ts` using types from `src/levels/types.ts`. All le
 
 ### Automated Unit Suite (`tests/v2-logic.test.ts`)
 Executed via `npm test` (`node --experimental-strip-types --test tests/v2-logic.test.ts`), using `node:module` `registerHooks` to resolve extensionless TypeScript imports and wrap `matter-js`:
-- **Total**: **4 suites, 28 tests** (all 28 passing):
+- **Total**: **5 suites, 31 tests** (all 31 passing):
   1. **Suite 1 (9 tests)**: `BOOK_LEVELS.length === 8` plus per-level `isInsideIllustration`, `isInsideTextBlock`, 1.5x bullseye vs 1x outer hit, `-150` text penalty, `<= 34px` vs `35px` near-miss, far blank, and OOB precedence.
-  2. **Suite 2 (8 tests)**: Per-level geometry invariants — `startPos` on `FOOTER_LAUNCH_Y` inside rail, illustrations/text within `BOOK_BOUNDS` and `bottom <= FOOTER_LAUNCH_Y - 26`, text lines `<= 44` chars, zero AABB text/illustration overlap, and zero SAT oriented-box overlap between rulers/erasers and text blocks.
+  2. **Suite 2 (8 tests)**: Per-level geometry invariants — `startPos` on `FOOTER_LAUNCH_Y` inside rail, illustrations/text/diagrams within `BOOK_BOUNDS` and `bottom <= FOOTER_LAUNCH_Y - 26`, text lines `<= 44` chars, zero AABB overlap across text/illustrations/diagrams, and zero SAT oriented-box overlap between rulers/erasers and text blocks.
   3. **Suite 3 (4 tests)**: `BookSurfaceModel.getSideThickness()`, `[0.05, 0.95]` clamping, opposing `slopeX` signs left vs right, `inSpineValley` (`< 18px`) + spine friction, and `outOfBounds` boundary checks.
-  4. **Suite 4 (7 tests)**: `applyFingerFlick` right-page crossing, `Force 2X` (`1.45` & `2.0`), `Speed Boost` (`0.72`), `setSharpenerPositionOnFooter` clamping, top-edge OOB latch during fall re-entry, `Force 2X` (`2.0x`) 100%-power non-tunneling vs 22px ruler, and `startPos` / footer-rail reachability across all 8 levels.
+  4. **Suite 4 (2 tests)**: `BookPerspective` (`BOOK_TILT_RAD === -0.022`, `< 0.5px` `projectPoint`/`unprojectPoint` round-trip across `BOOK_BOUNDS` & `FOOTER_LAUNCH_Y`, spine dip `>` mid-page arch, keystone `scaleX` bottom `>` top).
+  5. **Suite 5 (8 tests)**: Vertical portrait `SHARPENER_SIZE` (`32x48`), `applyFingerFlick` right-page crossing, `Force 2X` (`1.45` & `2.0`), `Speed Boost` (`0.72`), `setSharpenerPositionOnFooter` clamping, top-edge OOB latch during fall re-entry, `Force 2X` (`2.0x`) 100%-power non-tunneling vs 22px ruler, and `startPos` / footer-rail reachability across all 8 levels.
 
 ### Verification Commands & Contributor Invariants
 - **Commands**: `npm test`, `npm run typecheck` (`tsc --noEmit`), `npm run build`, `npm run build:poki`, `npm run build:crazygames`, `npm run build:youtube`.
 - **Critical Invariants**:
   - Always precede every PixiJS v8 `Graphics.arc(...)` call with `.moveTo(...)` to prevent stray connecting strokes.
   - Destroy removed dynamic child containers (`destroy({ children: true })`) and temporary Canvas2D `Texture` instances (`tex.destroy(true)`) on level rebuilds (`renderKnockables`, `rebuildRows`, `setIllustrations`, `redrawBook`).
+  - Keep **zero yellow dotted circle / halo** on the sharpener (`SharpenerRenderer` uses contact shadow + sheen only) and preserve vertical portrait proportions (`SHARPENER_SIZE` `32x48`, `VISUAL_W = 42, VISUAL_H = 62`).
   - Keep all assets/fonts procedural with relative `./` Vite paths and zero external URLs or fake OS/device chrome.
   - Keep `positionIterations: 12` and `velocityIterations: 10` in `SharpenerBody.ts` so `Force 2X` never tunnels through 22px wooden rulers.

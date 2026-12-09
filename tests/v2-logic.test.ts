@@ -80,7 +80,8 @@ const {
   FOOTER_RAIL_MAX_X,
   FOOTER_RAIL_MIN_X,
 } = await import('../src/physics/BookSurfaceModel.ts');
-const { SharpenerPhysicsWorld } = await import('../src/physics/SharpenerBody.ts');
+const { BOOK_TILT_RAD, BookPerspective } = await import('../src/physics/BookPerspective.ts');
+const { SHARPENER_SIZE, SharpenerPhysicsWorld } = await import('../src/physics/SharpenerBody.ts');
 
 function boxesOverlap(
   a: { x: number; y: number; width: number; height: number },
@@ -350,6 +351,37 @@ describe('Geometry integrity invariants across all 8 BOOK_LEVELS', () => {
       for (const ill of level.illustrations) {
         checkBounds(ill, 'illustration');
       }
+      for (const diag of level.diagrams ?? []) {
+        const left = diag.x - diag.width * 0.5;
+        const right = diag.x + diag.width * 0.5;
+        const top = diag.y - diag.height * 0.5;
+        const bottom = diag.y + diag.height * 0.5;
+        assert.ok(
+          left >= BOOK_BOUNDS.x &&
+            right <= BOOK_BOUNDS.rightEdge &&
+            top >= BOOK_BOUNDS.y &&
+            bottom <= BOOK_BOUNDS.bottomEdge,
+          `CH.${level.id} diagram ${diag.id} exceeds BOOK_BOUNDS`
+        );
+        assert.ok(
+          bottom <= maxBottomY,
+          `CH.${level.id} diagram ${diag.id} bottom (${bottom}) exceeds FOOTER_LAUNCH_Y - 26 (${maxBottomY})`
+        );
+        for (const ill of level.illustrations) {
+          assert.equal(
+            boxesOverlap(diag, ill),
+            false,
+            `CH.${level.id} diagram ${diag.id} overlaps illustration ${ill.id}`
+          );
+        }
+        for (const block of level.textBlocks) {
+          assert.equal(
+            boxesOverlap(diag, block),
+            false,
+            `CH.${level.id} diagram ${diag.id} overlaps textBlock ${block.id}`
+          );
+        }
+      }
       for (const block of level.textBlocks) {
         checkBounds(block, 'textBlock');
         for (const line of block.lines) {
@@ -480,7 +512,54 @@ describe('BookSurfaceModel curvature physics', () => {
   });
 });
 
+describe('BookPerspective 3/4 keystone projection & inverse', () => {
+  it('exposes BOOK_TILT_RAD and round-trips projectPoint/unprojectPoint within < 0.5px', () => {
+    assert.equal(BOOK_TILT_RAD, -0.022);
+    const persp = new BookPerspective(new BookSurfaceModel(0.35));
+
+    for (let bx = BOOK_BOUNDS.x; bx <= BOOK_BOUNDS.rightEdge; bx += 52) {
+      for (let by = BOOK_BOUNDS.y; by <= BOOK_BOUNDS.bottomEdge; by += 49) {
+        const proj = persp.projectPoint(bx, by, 0);
+        const unproj = persp.unprojectPoint(proj.x, proj.y);
+        const err = Math.hypot(unproj.x - bx, unproj.y - by);
+        assert.ok(err < 0.5, `Round-trip error at (${bx},${by}) was ${err}`);
+      }
+    }
+
+    for (let bx = FOOTER_RAIL_MIN_X; bx <= FOOTER_RAIL_MAX_X; bx += 76) {
+      const proj = persp.projectPoint(bx, FOOTER_LAUNCH_Y, 0);
+      const unproj = persp.unprojectPoint(proj.x, proj.y);
+      const err = Math.hypot(unproj.x - bx, unproj.y - FOOTER_LAUNCH_Y);
+      assert.ok(err < 0.5, `Footer round-trip error at x=${bx} was ${err}`);
+    }
+  });
+
+  it('models middle spine dip > mid-page arch and wider keystone scaleX at bottom than top', () => {
+    const persp = new BookPerspective(new BookSurfaceModel(0.28));
+    const spine = persp.projectPoint(BOOK_BOUNDS.spineX, 360);
+    const leftArch = persp.projectPoint(BOOK_BOUNDS.spineX - 300, 360);
+    const rightArch = persp.projectPoint(BOOK_BOUNDS.spineX + 300, 360);
+
+    assert.ok(spine.spineDipY > 15, `Expected deep spine dip > 15px, got ${spine.spineDipY}`);
+    assert.ok(leftArch.spineDipY < 0, `Expected upward mid-page arch on left, got ${leftArch.spineDipY}`);
+    assert.ok(rightArch.spineDipY < 0, `Expected upward mid-page arch on right, got ${rightArch.spineDipY}`);
+    assert.ok(spine.spineDipY > leftArch.spineDipY && spine.spineDipY > rightArch.spineDipY);
+
+    const topEdge = persp.projectPoint(BOOK_BOUNDS.spineX, BOOK_BOUNDS.y);
+    const bottomEdge = persp.projectPoint(BOOK_BOUNDS.spineX, BOOK_BOUNDS.bottomEdge);
+    assert.ok(
+      bottomEdge.scaleX > topEdge.scaleX,
+      `Expected keystone bottom scaleX (${bottomEdge.scaleX}) > top (${topEdge.scaleX})`
+    );
+  });
+});
+
 describe('SharpenerPhysicsWorld mechanics', () => {
+  it('uses vertical portrait SHARPENER_SIZE (32x48)', () => {
+    assert.equal(SHARPENER_SIZE.width, 32);
+    assert.equal(SHARPENER_SIZE.height, 48);
+    assert.ok(SHARPENER_SIZE.height > SHARPENER_SIZE.width);
+  });
   it('applyFingerFlick moves the sharpener toward the right page', () => {
     const startX = 300;
     const startY = FOOTER_LAUNCH_Y;

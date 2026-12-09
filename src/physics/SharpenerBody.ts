@@ -8,8 +8,8 @@ import {
 } from './BookSurfaceModel';
 
 export const SHARPENER_SIZE = {
-  width: 44,
-  height: 28,
+  width: 32,
+  height: 48,
 } as const;
 
 export interface FrictionPatch {
@@ -87,7 +87,7 @@ export class SharpenerPhysicsWorld {
 
     this.sharpener = Bodies.rectangle(300, 360, SHARPENER_SIZE.width, SHARPENER_SIZE.height, {
       chamfer: { radius: 4 },
-      density: 0.0022,
+      density: 0.00176,
       friction: 0.14,
       frictionStatic: 0.35,
       frictionAir: 0.012,
@@ -357,13 +357,14 @@ export class SharpenerPhysicsWorld {
     let newVy = vy;
 
     if (speed > 0.0001) {
-      // Project velocity onto sharpener's local forward/side axes
-      const vForward = vx * cosA + vy * sinA;
-      const vSide = -vx * sinA + vy * cosA;
-      const sideRatio = Math.abs(vSide) / speed;
+      // Vertical portrait sharpener (angle=0 => long axis along +-Y):
+      // lengthAxis = (-sinA, cosA), broadAxis = (cosA, sinA)
+      const vLength = vx * -sinA + vy * cosA;
+      const vBroad = vx * cosA + vy * sinA;
+      const broadRatio = Math.abs(vBroad) / speed;
 
-      // Broadside slide encounters ~18% more friction than lengthwise glide
-      const anisotropicFactor = 1 + 0.18 * sideRatio;
+      // Broadside skid encounters ~18% more friction than lengthwise glide
+      const anisotropicFactor = 1 + 0.18 * broadRatio;
       const decel =
         COULOMB_PAPER_DECEL *
         (sample.friction / 0.032) *
@@ -375,8 +376,8 @@ export class SharpenerPhysicsWorld {
 
       // Subtle viscous damping on top of Coulomb paper friction
       const viscous = 1 - 0.0045 * patchMult * this.activeFrictionScale;
-      newVx = (vForward * cosA - vSide * sinA) * scale * viscous;
-      newVy = (vForward * sinA + vSide * cosA) * scale * viscous;
+      newVx = (vLength * -sinA + vBroad * cosA) * scale * viscous;
+      newVy = (vLength * cosA + vBroad * sinA) * scale * viscous;
     }
 
     // Extra angular damping from paper contact

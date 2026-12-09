@@ -1,13 +1,15 @@
 import { Container, Graphics } from 'pixi.js';
+import { BookPerspective } from '../physics/BookPerspective';
 import { BOOK_BOUNDS } from '../physics/BookSurfaceModel';
 
 /**
- * Renders a 2.5D book page-turn transition sweeping across the open spread
- * with foreshortened paper curvature and a dynamic cast shadow.
+ * Renders a 2.5D book page-turn transition sweeping across the tilted curved open
+ * spread with foreshortened paper curvature and a dynamic cast shadow.
  */
 export class PageTurnOverlay {
   readonly root = new Container();
   private gfx = new Graphics();
+  private perspective: BookPerspective = new BookPerspective();
   private active = false;
   private elapsedMs = 0;
   private durationMs = 520;
@@ -18,6 +20,10 @@ export class PageTurnOverlay {
   constructor() {
     this.root.addChild(this.gfx);
     this.root.visible = false;
+  }
+
+  setBookPerspective(perspective: BookPerspective): void {
+    this.perspective = perspective;
   }
 
   play(onMidpoint: () => void, onComplete: () => void): void {
@@ -66,45 +72,68 @@ export class PageTurnOverlay {
     const cosT = Math.cos(theta);
     const lift = Math.sin(theta);
 
-    // Outer edge x sweeps smoothly from spineX + halfW to spineX - halfW
+    // Canonical outer edge x sweeps smoothly from spineX + halfW to spineX - halfW
     const outerX = spineX + cosT * halfW;
-    const leafStartX = Math.min(spineX, outerX);
-    const leafW = Math.max(4, Math.abs(outerX - spineX));
-    const archLift = lift * 26;
+    const steps = 8;
 
-    // Soft cast shadow underneath the turning page
+    // Soft cast shadow underneath the turning page in projected spread space
     const shadowShift = cosT * 18;
     const shadowAlpha = 0.24 * lift;
+    const shTopStart = this.perspective.projectPoint(spineX, y + 6);
+    const shTopEnd = this.perspective.projectPoint(outerX + shadowShift, y + 6);
+    const shBotEnd = this.perspective.projectPoint(outerX + shadowShift, y + height - 2);
+    const shBotStart = this.perspective.projectPoint(spineX, y + height - 2);
+
     this.gfx
-      .rect(leafStartX + shadowShift, y + 6, leafW + 14, height - 4)
+      .poly([
+        shTopStart.x,
+        shTopStart.y,
+        shTopEnd.x,
+        shTopEnd.y,
+        shBotEnd.x,
+        shBotEnd.y,
+        shBotStart.x,
+        shBotStart.y,
+      ])
       .fill({ color: 0x261a12, alpha: shadowAlpha });
 
-    // Turning paper sheet (foreshortened trapezoid/arc silhouette)
+    // Turning paper sheet following projected curved spine & lifted outer edge
     const isPastSpine = t >= 0.5;
     const sheetColor = isPastSpine ? 0xf4ecdc : 0xfbf6ea;
     const edgeColor = 0xd6cbb8;
 
+    const polyPts: number[] = [];
+    for (let i = 0; i <= steps; i++) {
+      const s = i / steps;
+      const bx = spineX + (outerX - spineX) * s;
+      const elev = lift * 3.2 * Math.sin(s * Math.PI * 0.75);
+      const pt = this.perspective.projectPoint(bx, y, elev);
+      polyPts.push(pt.x, pt.y);
+    }
+    for (let i = steps; i >= 0; i--) {
+      const s = i / steps;
+      const bx = spineX + (outerX - spineX) * s;
+      const elev = lift * 1.6 * Math.sin(s * Math.PI * 0.75);
+      const pt = this.perspective.projectPoint(bx, y + height, elev);
+      polyPts.push(pt.x, pt.y);
+    }
+
     this.gfx
-      .poly([
-        spineX, y,
-        outerX, y - archLift * 0.45,
-        outerX, y + height - archLift * 0.2,
-        spineX, y + height,
-      ])
+      .poly(polyPts)
       .fill({ color: sheetColor })
-      .poly([
-        spineX, y,
-        outerX, y - archLift * 0.45,
-        outerX, y + height - archLift * 0.2,
-        spineX, y + height,
-      ])
+      .poly(polyPts)
       .stroke({ color: edgeColor, width: 1.5 });
 
-    // Subtle paper curl shading gradient bar near the spine
-    const foldW = Math.min(leafW, 38);
-    const foldX = isPastSpine ? spineX - foldW : spineX;
+    // Subtle paper curl shading gradient bar near the projected spine
+    const foldSpan = Math.min(Math.abs(outerX - spineX), 38);
+    const foldEndBx = isPastSpine ? spineX - foldSpan : spineX + foldSpan;
+    const fTopA = this.perspective.projectPoint(spineX, y);
+    const fTopB = this.perspective.projectPoint(foldEndBx, y, lift * 0.5);
+    const fBotB = this.perspective.projectPoint(foldEndBx, y + height, lift * 0.25);
+    const fBotA = this.perspective.projectPoint(spineX, y + height);
+
     this.gfx
-      .rect(foldX, y, foldW, height)
+      .poly([fTopA.x, fTopA.y, fTopB.x, fTopB.y, fBotB.x, fBotB.y, fBotA.x, fBotA.y])
       .fill({ color: 0x3b2a1d, alpha: 0.08 * lift });
   }
 }

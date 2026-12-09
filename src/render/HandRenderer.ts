@@ -1,8 +1,10 @@
-import { Container, Graphics, Sprite, Texture } from 'pixi.js';
-import { Text } from 'pixi.js';
+import { Container, Graphics, Sprite, Text, Texture } from 'pixi.js';
 import type { FlickAimState } from '../input/FlickController';
+import { BOOK_TILT_RAD, BookPerspective } from '../physics/BookPerspective';
 
 const HAND_HI_DPI = 2;
+// Ergonomic bottom-right forearm entry angle (~ -110 deg) so the hand sits naturally on the spread
+const WRIST_NATURAL_ANGLE = -1.92;
 
 function lerpHexColor(c0: number, c1: number, t: number): number {
   const clamped = Math.max(0, Math.min(1, t));
@@ -18,41 +20,116 @@ function lerpHexColor(c0: number, c1: number, t: number): number {
   return (r << 16) | (g << 8) | b;
 }
 
+function shortestAngleDiff(from: number, to: number): number {
+  let diff = (to - from) % (Math.PI * 2);
+  if (diff > Math.PI) diff -= Math.PI * 2;
+  if (diff < -Math.PI) diff += Math.PI * 2;
+  return diff;
+}
+
 /**
- * Articulated 2D top-down human hand & flicking index finger rig built with
- * high-DPI Canvas2D textures (~1.75x tabletop scale): realistic warm-shaded wrist/palm,
- * tucked lower fingers, opposing thumb + nail, articulated two-segment index finger + nail,
- * tactile paper-tap ripple, and a bold curved Force & Angle arc gauge.
+ * Second-order spring-damper solver for elastic finger pull tension (`omega=26, zeta=0.88`)
+ * and ballistic flick release recoil & knuckle overshoot oscillation (`omega=34, zeta=0.42`).
+ */
+export class FlickFingerPhysics {
+  springTension = 0;
+  tensionVel = 0;
+  releasePos = 0;
+  releaseVel = 0;
+  isReleasing = false;
+
+  private readonly tensionOmega = 26;
+  private readonly tensionZeta = 0.88;
+  private readonly releaseOmega = 34;
+  private readonly releaseZeta = 0.42;
+
+  triggerSnap(): void {
+    this.isReleasing = true;
+    this.releasePos = -Math.max(0.25, this.springTension * 0.65);
+    this.releaseVel = 34;
+    this.springTension = 0;
+    this.tensionVel = 0;
+  }
+
+  resetToIdle(): void {
+    this.isReleasing = false;
+    this.releasePos = 0;
+    this.releaseVel = 0;
+  }
+
+  step(targetTension: number, dtMs: number): void {
+    const dtTotal = Math.min(0.05, Math.max(0, dtMs / 1000));
+    const substeps = dtTotal > 0.015 ? 2 : 1;
+    const dt = dtTotal / substeps;
+
+    for (let i = 0; i < substeps; i++) {
+      // Pull tension spring-damper
+      const tAccel =
+        this.tensionOmega * this.tensionOmega * (targetTension - this.springTension) -
+        2 * this.tensionZeta * this.tensionOmega * this.tensionVel;
+      this.tensionVel += tAccel * dt;
+      this.springTension = Math.max(0, Math.min(1.2, this.springTension + this.tensionVel * dt));
+
+      // Release whip & damped harmonic recoil toward resting extended pose (1.0)
+      if (this.isReleasing) {
+        const rAccel =
+          this.releaseOmega * this.releaseOmega * (1 - this.releasePos) -
+          2 * this.releaseZeta * this.releaseOmega * this.releaseVel;
+        this.releaseVel += rAccel * dt;
+        this.releasePos += this.releaseVel * dt;
+      }
+    }
+  }
+
+  get contactLiftPx(): number {
+    return this.isReleasing ? Math.max(0, 1 - Math.abs(this.releasePos)) * 5 : this.springTension * 6.5;
+  }
+}
+
+/**
+ * Full realistic human right-hand & 3-segment articulated Index Finger (`MCP -> PIP -> DIP`) rig
+ * at ~2.0x tabletop scale entering ergonomically from the bottom-right, driven by
+ * second-order spring-damper finger physics, BookPerspective projection, and a bold
+ * curved Force & Angle arc gauge.
  */
 export class HandRenderer {
   readonly root = new Container();
+  private perspective: BookPerspective;
+  private fingerPhysics = new FlickFingerPhysics();
+
   private guideGfx = new Graphics();
   private rippleGfx = new Graphics();
 
   private shadowRig = new Container();
   private baseShadowSprite: Sprite;
+  private thumbShadowSprite: Sprite;
   private proxShadowSprite: Sprite;
-  private distalShadowSprite: Sprite;
+  private midShadowSprite: Sprite;
+  private distShadowSprite: Sprite;
 
   private handRig = new Container();
   private baseHandSprite: Sprite;
+  private thumbSprite: Sprite;
   private proxFingerSprite: Sprite;
-  private distalFingerSprite: Sprite;
+  private midFingerSprite: Sprite;
+  private distFingerSprite: Sprite;
 
   private gaugeBadge = new Container();
   private gaugeBadgeBg = new Graphics();
   private tierText: Text;
   private angleText: Text;
 
-  private snapProgress = -1; // -1 = idle, 0..1 = active flick snap
   private retractTimer = 0;
-  private lastAngle = 0;
-  private lastSharpenerPos = { x: 300, y: 360 };
+  private readonly retractDurationMs = 450;
+  private lastAngle = -1.0;
+  private lastSharpenerPos = { x: 300, y: 596 };
   private rippleRadius = 0;
   private rippleAlpha = 0;
   private ripplePos = { x: 0, y: 0 };
 
-  constructor() {
+  constructor(perspective: BookPerspective = new BookPerspective()) {
+    this.perspective = perspective;
+
     this.tierText = new Text({
       text: '',
       style: {
@@ -89,47 +166,71 @@ export class HandRenderer {
     this.gaugeBadge.addChild(this.gaugeBadgeBg, this.tierText, this.angleText);
     this.gaugeBadge.visible = false;
 
-    // Pre-bake 2x high-DPI Canvas2D textures for hand + shadows (zero per-frame GPU leaks)
+    // Pre-bake 2x high-DPI Canvas2D anatomical sprites (zero per-frame texture allocations)
     const baseTex = this.createBaseHandTexture(false);
     const baseShadowTex = this.createBaseHandTexture(true);
-    const proxTex = this.createProximalFingerTexture(false);
-    const proxShadowTex = this.createProximalFingerTexture(true);
-    const distTex = this.createDistalFingerTexture(false);
-    const distShadowTex = this.createDistalFingerTexture(true);
+    const thumbTex = this.createThumbTexture(false);
+    const thumbShadowTex = this.createThumbTexture(true);
+    const proxTex = this.createSegmentTexture(36, 13.0, 11.4, false, false);
+    const proxShadowTex = this.createSegmentTexture(36, 13.0, 11.4, false, true);
+    const midTex = this.createSegmentTexture(28, 11.2, 9.8, false, false);
+    const midShadowTex = this.createSegmentTexture(28, 11.2, 9.8, false, true);
+    const distTex = this.createSegmentTexture(26, 9.6, 8.2, true, false);
+    const distShadowTex = this.createSegmentTexture(26, 9.6, 8.2, true, true);
 
     this.baseHandSprite = new Sprite(baseTex);
-    this.baseHandSprite.anchor.set(280 / 420, 105 / 210);
+    this.baseHandSprite.anchor.set(320 / 460, 125 / 250);
     this.baseHandSprite.scale.set(1 / HAND_HI_DPI);
+
+    this.thumbSprite = new Sprite(thumbTex);
+    this.thumbSprite.anchor.set(28 / 120, 40 / 80);
+    this.thumbSprite.scale.set(1 / HAND_HI_DPI);
 
     this.proxFingerSprite = new Sprite(proxTex);
     this.proxFingerSprite.anchor.set(20 / 80, 28 / 56);
     this.proxFingerSprite.scale.set(1 / HAND_HI_DPI);
 
-    this.distalFingerSprite = new Sprite(distTex);
-    this.distalFingerSprite.anchor.set(18 / 76, 26 / 52);
-    this.distalFingerSprite.scale.set(1 / HAND_HI_DPI);
+    this.midFingerSprite = new Sprite(midTex);
+    this.midFingerSprite.anchor.set(20 / 80, 28 / 56);
+    this.midFingerSprite.scale.set(1 / HAND_HI_DPI);
+
+    this.distFingerSprite = new Sprite(distTex);
+    this.distFingerSprite.anchor.set(20 / 80, 28 / 56);
+    this.distFingerSprite.scale.set(1 / HAND_HI_DPI);
 
     this.baseShadowSprite = new Sprite(baseShadowTex);
-    this.baseShadowSprite.anchor.set(280 / 420, 105 / 210);
+    this.baseShadowSprite.anchor.set(320 / 460, 125 / 250);
     this.baseShadowSprite.scale.set(1 / HAND_HI_DPI);
+
+    this.thumbShadowSprite = new Sprite(thumbShadowTex);
+    this.thumbShadowSprite.anchor.set(28 / 120, 40 / 80);
+    this.thumbShadowSprite.scale.set(1 / HAND_HI_DPI);
 
     this.proxShadowSprite = new Sprite(proxShadowTex);
     this.proxShadowSprite.anchor.set(20 / 80, 28 / 56);
     this.proxShadowSprite.scale.set(1 / HAND_HI_DPI);
 
-    this.distalShadowSprite = new Sprite(distShadowTex);
-    this.distalShadowSprite.anchor.set(18 / 76, 26 / 52);
-    this.distalShadowSprite.scale.set(1 / HAND_HI_DPI);
+    this.midShadowSprite = new Sprite(midShadowTex);
+    this.midShadowSprite.anchor.set(20 / 80, 28 / 56);
+    this.midShadowSprite.scale.set(1 / HAND_HI_DPI);
+
+    this.distShadowSprite = new Sprite(distShadowTex);
+    this.distShadowSprite.anchor.set(20 / 80, 28 / 56);
+    this.distShadowSprite.scale.set(1 / HAND_HI_DPI);
 
     this.shadowRig.addChild(
       this.baseShadowSprite,
+      this.thumbShadowSprite,
       this.proxShadowSprite,
-      this.distalShadowSprite
+      this.midShadowSprite,
+      this.distShadowSprite
     );
     this.handRig.addChild(
       this.baseHandSprite,
+      this.thumbSprite,
       this.proxFingerSprite,
-      this.distalFingerSprite
+      this.midFingerSprite,
+      this.distFingerSprite
     );
 
     this.root.addChild(
@@ -143,9 +244,13 @@ export class HandRenderer {
     this.shadowRig.visible = false;
   }
 
+  setBookPerspective(perspective: BookPerspective): void {
+    this.perspective = perspective;
+  }
+
   private createBaseHandTexture(isShadow: boolean): Texture {
-    const w = 420;
-    const h = 210;
+    const w = 460;
+    const h = 250;
     const canvas = document.createElement('canvas');
     canvas.width = w * HAND_HI_DPI;
     canvas.height = h * HAND_HI_DPI;
@@ -153,31 +258,30 @@ export class HandRenderer {
     if (!ctx) return Texture.EMPTY;
 
     ctx.scale(HAND_HI_DPI, HAND_HI_DPI);
-    // Origin at (280, 105) -> local x: [-280..140], y: [-105..105]
-    ctx.translate(280, 105);
+    // Origin at (320, 125) -> x: [-320..140], y: [-125..125]
+    ctx.translate(320, 125);
 
-    const drawWristPalmPath = (): void => {
+    const drawForearmPalmPath = (): void => {
       ctx.beginPath();
-      ctx.moveTo(-268, -32);
-      ctx.bezierCurveTo(-185, -33, -120, -28, -88, -28);
-      ctx.bezierCurveTo(-56, -28, -36, -40, -10, -42);
-      ctx.bezierCurveTo(10, -43, 24, -26, 30, -6);
-      ctx.bezierCurveTo(34, 14, 28, 36, 10, 44);
-      ctx.bezierCurveTo(-18, 49, -56, 42, -94, 35);
-      ctx.bezierCurveTo(-136, 36, -196, 42, -268, 45);
+      ctx.moveTo(-308, -38);
+      ctx.bezierCurveTo(-215, -39, -142, -33, -104, -33);
+      ctx.bezierCurveTo(-66, -34, -46, -46, -18, -46);
+      ctx.bezierCurveTo(4, -46, 18, -28, 22, -8);
+      ctx.bezierCurveTo(25, 14, 20, 38, 4, 48);
+      ctx.bezierCurveTo(-24, 54, -64, 48, -106, 41);
+      ctx.bezierCurveTo(-152, 42, -225, 49, -308, 52);
       ctx.closePath();
     };
 
     if (isShadow) {
-      ctx.fillStyle = 'rgba(26, 16, 10, 0.92)';
-      drawWristPalmPath();
+      ctx.fillStyle = 'rgba(24, 15, 9, 0.9)';
+      drawForearmPalmPath();
       ctx.fill();
 
-      // Shadow tucked fingers
       const sFingers = [
-        { x: 0, y: 32, len: 36, thick: 18.5, rot: 0.14 },
-        { x: 6, y: 18, len: 38, thick: 19.5, rot: 0.08 },
-        { x: 10, y: 4, len: 38, thick: 20.5, rot: 0.03 },
+        { x: -4, y: 34, len: 36, thick: 20, rot: 0.16 },
+        { x: 2, y: 18, len: 38, thick: 21, rot: 0.08 },
+        { x: 5, y: 2, len: 36, thick: 21, rot: 0.02 },
       ];
       for (const f of sFingers) {
         ctx.save();
@@ -188,69 +292,73 @@ export class HandRenderer {
         ctx.fill();
         ctx.restore();
       }
-
-      // Shadow opposing thumb
-      ctx.beginPath();
-      ctx.moveTo(-36, -28);
-      ctx.bezierCurveTo(-14, -48, 22, -48, 52, -31);
-      ctx.bezierCurveTo(64, -24, 62, -11, 48, -8);
-      ctx.bezierCurveTo(26, -12, 4, -18, -18, -17);
-      ctx.closePath();
-      ctx.fill();
       return Texture.from(canvas);
     }
 
-    // 1. Forearm, wrist, and palm base gradient
-    drawWristPalmPath();
-    const palmGrad = ctx.createLinearGradient(-140, -42, 20, 46);
-    palmGrad.addColorStop(0, '#dba27e');
-    palmGrad.addColorStop(0.45, '#e8b897');
-    palmGrad.addColorStop(0.85, '#d49672');
-    palmGrad.addColorStop(1, '#bd7e5b');
+    // 1. Warm subsurface forearm, wrist & palm skin gradient
+    drawForearmPalmPath();
+    const palmGrad = ctx.createLinearGradient(-170, -48, 26, 54);
+    palmGrad.addColorStop(0, '#dda482');
+    palmGrad.addColorStop(0.45, '#f2c8aa');
+    palmGrad.addColorStop(0.82, '#d89b77');
+    palmGrad.addColorStop(1, '#b97a57');
     ctx.fillStyle = palmGrad;
     ctx.fill();
 
-    // Soft dorsal hand catchlight & metacarpal warmth
     ctx.save();
-    drawWristPalmPath();
+    drawForearmPalmPath();
     ctx.clip();
 
-    const catchlight = ctx.createRadialGradient(-26, -12, 6, -26, -8, 72);
-    catchlight.addColorStop(0, 'rgba(246, 212, 186, 0.72)');
-    catchlight.addColorStop(0.6, 'rgba(238, 195, 164, 0.32)');
-    catchlight.addColorStop(1, 'rgba(238, 195, 164, 0)');
-    ctx.fillStyle = catchlight;
-    ctx.fillRect(-160, -50, 200, 100);
+    // Fleshy thenar thumb cushion & dorsal metacarpal catchlights
+    const thenarGlow = ctx.createRadialGradient(-18, -20, 4, -18, -16, 48);
+    thenarGlow.addColorStop(0, 'rgba(255, 224, 200, 0.72)');
+    thenarGlow.addColorStop(0.65, 'rgba(242, 200, 170, 0.25)');
+    thenarGlow.addColorStop(1, 'rgba(242, 200, 170, 0)');
+    ctx.fillStyle = thenarGlow;
+    ctx.fillRect(-100, -56, 140, 112);
 
-    // Lower ulnar / forearm warm shadow
-    const ulnarShade = ctx.createLinearGradient(0, 10, 0, 48);
-    ulnarShade.addColorStop(0, 'rgba(183, 123, 88, 0)');
-    ulnarShade.addColorStop(1, 'rgba(150, 92, 61, 0.62)');
+    // Lower ulnar / forearm warm shadow (#995c3c)
+    const ulnarShade = ctx.createLinearGradient(0, 14, 0, 56);
+    ulnarShade.addColorStop(0, 'rgba(153, 92, 60, 0)');
+    ulnarShade.addColorStop(1, 'rgba(153, 92, 60, 0.65)');
     ctx.fillStyle = ulnarShade;
-    ctx.fillRect(-270, 8, 310, 44);
+    ctx.fillRect(-312, 12, 355, 48);
 
-    // Subtle anatomical wrist crease lines
-    ctx.strokeStyle = 'rgba(130, 76, 48, 0.24)';
-    ctx.lineWidth = 1.4;
+    // Subtle palmar creases, knuckle dimples & wrist folds
+    ctx.strokeStyle = 'rgba(135, 76, 46, 0.26)';
+    ctx.lineWidth = 1.5;
     ctx.beginPath();
-    ctx.moveTo(-84, -22);
-    ctx.quadraticCurveTo(-80, 3, -82, 26);
-    ctx.moveTo(-92, -19);
-    ctx.quadraticCurveTo(-89, 4, -90, 22);
+    ctx.moveTo(-98, -26);
+    ctx.quadraticCurveTo(-93, 4, -96, 32);
+    ctx.moveTo(-107, -22);
+    ctx.quadraticCurveTo(-103, 5, -105, 28);
+    // Palmar life/thenar crease
+    ctx.moveTo(-26, -24);
+    ctx.quadraticCurveTo(-2, -10, 8, 22);
     ctx.stroke();
+
+    // Soft knuckle dimples along dorsal ridge
+    for (const ky of [-14, 3, 20, 36]) {
+      const dimple = ctx.createRadialGradient(18, ky, 0.5, 18, ky, 7);
+      dimple.addColorStop(0, 'rgba(185, 122, 87, 0.34)');
+      dimple.addColorStop(1, 'rgba(185, 122, 87, 0)');
+      ctx.fillStyle = dimple;
+      ctx.beginPath();
+      ctx.arc(18, ky, 7, 0, Math.PI * 2);
+      ctx.fill();
+    }
     ctx.restore();
 
-    // Soft warm perimeter stroke around wrist/palm
-    ctx.strokeStyle = 'rgba(116, 67, 42, 0.48)';
-    ctx.lineWidth = 1.6;
-    drawWristPalmPath();
+    ctx.strokeStyle = 'rgba(116, 66, 40, 0.5)';
+    ctx.lineWidth = 1.7;
+    drawForearmPalmPath();
     ctx.stroke();
 
-    // 2. Three curled lower fingers (pinky, ring, middle)
+    // 2. Curled lower fingers (pinky, ring, middle) tucked cleanly under palm
     const fingers = [
-      { x: 0, y: 32, len: 36, thick: 18.5, rot: 0.14 },
-      { x: 6, y: 18, len: 38, thick: 19.5, rot: 0.08 },
-      { x: 10, y: 4, len: 38, thick: 20.5, rot: 0.03 },
+      { x: -4, y: 34, len: 36, thick: 19.5, rot: 0.16 },
+      { x: 2, y: 18, len: 38, thick: 20.5, rot: 0.08 },
+      { x: 5, y: 2, len: 36, thick: 21.0, rot: 0.02 },
     ];
     for (const f of fingers) {
       ctx.save();
@@ -258,93 +366,123 @@ export class HandRenderer {
       ctx.rotate(f.rot);
 
       const fGrad = ctx.createLinearGradient(0, -f.thick * 0.5, 0, f.thick * 0.5);
-      fGrad.addColorStop(0, '#e5b28f');
-      fGrad.addColorStop(0.5, '#d19470');
-      fGrad.addColorStop(1, '#ab6e4c');
+      fGrad.addColorStop(0, '#eab998');
+      fGrad.addColorStop(0.5, '#d69974');
+      fGrad.addColorStop(1, '#995c3c');
       ctx.fillStyle = fGrad;
       ctx.beginPath();
       ctx.roundRect(0, -f.thick * 0.5, f.len, f.thick, f.thick * 0.5);
       ctx.fill();
 
-      // Subtle finger-fold shadow crease
-      ctx.strokeStyle = 'rgba(128, 72, 44, 0.42)';
-      ctx.lineWidth = 1.3;
+      // Crevice fold & knuckle line
+      ctx.strokeStyle = 'rgba(128, 70, 42, 0.45)';
+      ctx.lineWidth = 1.35;
       ctx.beginPath();
       ctx.moveTo(f.len * 0.52, -f.thick * 0.34);
       ctx.lineTo(f.len * 0.52, f.thick * 0.34);
       ctx.stroke();
 
-      ctx.strokeStyle = 'rgba(116, 67, 42, 0.45)';
-      ctx.lineWidth = 1.3;
+      ctx.strokeStyle = 'rgba(116, 66, 40, 0.48)';
+      ctx.lineWidth = 1.35;
       ctx.beginPath();
       ctx.roundRect(0, -f.thick * 0.5, f.len, f.thick, f.thick * 0.5);
       ctx.stroke();
       ctx.restore();
     }
 
-    // 3. Sculpted opposing thumb (-Y side) with natural pad shading & thumbnail
+    return Texture.from(canvas);
+  }
+
+  private createThumbTexture(isShadow: boolean): Texture {
+    const w = 120;
+    const h = 80;
+    const canvas = document.createElement('canvas');
+    canvas.width = w * HAND_HI_DPI;
+    canvas.height = h * HAND_HI_DPI;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return Texture.EMPTY;
+
+    ctx.scale(HAND_HI_DPI, HAND_HI_DPI);
+    ctx.translate(28, 40); // Pivot at thumb CMC/base (-28..+92, -40..+40)
+
     const drawThumbPath = (): void => {
       ctx.beginPath();
-      ctx.moveTo(-36, -28);
-      ctx.bezierCurveTo(-14, -48, 22, -48, 52, -31);
-      ctx.bezierCurveTo(64, -24, 62, -11, 48, -8);
-      ctx.bezierCurveTo(26, -12, 4, -18, -18, -17);
+      ctx.moveTo(-16, -6);
+      ctx.bezierCurveTo(6, -24, 42, -24, 68, -9);
+      ctx.bezierCurveTo(82, -2, 80, 12, 65, 16);
+      ctx.bezierCurveTo(42, 13, 18, 7, -4, 9);
       ctx.closePath();
     };
 
-    const thumbGrad = ctx.createLinearGradient(-15, -48, 45, -8);
-    thumbGrad.addColorStop(0, '#eec3a4');
-    thumbGrad.addColorStop(0.55, '#dfa886');
-    thumbGrad.addColorStop(1, '#bd7f5b');
-    ctx.fillStyle = thumbGrad;
+    if (isShadow) {
+      ctx.fillStyle = 'rgba(24, 15, 9, 0.9)';
+      drawThumbPath();
+      ctx.fill();
+      return Texture.from(canvas);
+    }
+
+    const grad = ctx.createLinearGradient(0, -24, 64, 16);
+    grad.addColorStop(0, '#f2c8aa');
+    grad.addColorStop(0.55, '#dda482');
+    grad.addColorStop(1, '#b97a57');
+    ctx.fillStyle = grad;
     drawThumbPath();
     ctx.fill();
 
-    // Thumb top highlight & pad shadow
     ctx.save();
     drawThumbPath();
     ctx.clip();
-    const tHighlight = ctx.createRadialGradient(14, -36, 2, 14, -33, 28);
-    tHighlight.addColorStop(0, 'rgba(250, 224, 204, 0.78)');
-    tHighlight.addColorStop(1, 'rgba(250, 224, 204, 0)');
-    ctx.fillStyle = tHighlight;
-    ctx.fillRect(-30, -52, 95, 48);
+    const highlight = ctx.createRadialGradient(28, -12, 3, 28, -9, 32);
+    highlight.addColorStop(0, 'rgba(255, 228, 206, 0.78)');
+    highlight.addColorStop(1, 'rgba(255, 228, 206, 0)');
+    ctx.fillStyle = highlight;
+    ctx.fillRect(-18, -28, 100, 48);
 
-    // Thumb IP knuckle crease
-    ctx.strokeStyle = 'rgba(138, 82, 54, 0.42)';
+    // Thumb IP crease
+    ctx.strokeStyle = 'rgba(138, 80, 50, 0.44)';
     ctx.lineWidth = 1.4;
     ctx.beginPath();
-    ctx.moveTo(24, -40);
-    ctx.quadraticCurveTo(22, -30, 20, -22);
+    ctx.moveTo(40, -16);
+    ctx.quadraticCurveTo(38, -6, 36, 2);
     ctx.stroke();
     ctx.restore();
 
-    ctx.strokeStyle = 'rgba(116, 67, 42, 0.52)';
+    ctx.strokeStyle = 'rgba(116, 66, 40, 0.52)';
     ctx.lineWidth = 1.5;
     drawThumbPath();
     ctx.stroke();
 
-    // Thumbnail with soft ivory gradient & specular glint
+    // Curved thumbnail with ivory sheen
     ctx.save();
-    ctx.translate(46, -21);
-    ctx.rotate(0.45);
-    const nailGrad = ctx.createLinearGradient(-7, -5, 7, 5);
-    nailGrad.addColorStop(0, '#f3d4c2');
-    nailGrad.addColorStop(0.5, '#fae9df');
+    ctx.translate(63, 2);
+    ctx.rotate(0.4);
+    const nailGrad = ctx.createLinearGradient(-8, -5, 8, 5);
+    nailGrad.addColorStop(0, '#f2d0be');
+    nailGrad.addColorStop(0.5, '#faebe2');
     nailGrad.addColorStop(1, '#ffffff');
     ctx.fillStyle = nailGrad;
     ctx.beginPath();
-    ctx.ellipse(0, 0, 8.2, 5.2, 0, 0, Math.PI * 2);
+    ctx.ellipse(0, 0, 8.8, 5.5, 0, 0, Math.PI * 2);
     ctx.fill();
-    ctx.strokeStyle = 'rgba(158, 102, 74, 0.55)';
+    ctx.strokeStyle = 'rgba(156, 98, 70, 0.55)';
     ctx.lineWidth = 1.1;
     ctx.stroke();
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.72)';
+    ctx.beginPath();
+    ctx.ellipse(1.8, -1.6, 3.6, 1.4, 0, 0, Math.PI * 2);
+    ctx.fill();
     ctx.restore();
 
     return Texture.from(canvas);
   }
 
-  private createProximalFingerTexture(isShadow: boolean): Texture {
+  private createSegmentTexture(
+    len: number,
+    r0: number,
+    r1: number,
+    hasNail: boolean,
+    isShadow: boolean
+  ): Texture {
     const w = 80;
     const h = 56;
     const canvas = document.createElement('canvas');
@@ -354,11 +492,7 @@ export class HandRenderer {
     if (!ctx) return Texture.EMPTY;
 
     ctx.scale(HAND_HI_DPI, HAND_HI_DPI);
-    ctx.translate(20, 28); // MCP knuckle pivot at (0,0), PIP joint at (+36, 0)
-
-    const len = 36;
-    const r0 = 11.5;
-    const r1 = 10.2;
+    ctx.translate(20, 28);
 
     const drawCapsule = (): void => {
       ctx.beginPath();
@@ -369,109 +503,62 @@ export class HandRenderer {
     };
 
     if (isShadow) {
-      ctx.fillStyle = 'rgba(26, 16, 10, 0.92)';
+      ctx.fillStyle = 'rgba(24, 15, 9, 0.9)';
       drawCapsule();
       ctx.fill();
       return Texture.from(canvas);
     }
 
     const grad = ctx.createLinearGradient(0, -r0, 0, r0);
-    grad.addColorStop(0, '#eec3a4');
-    grad.addColorStop(0.5, '#dba27e');
-    grad.addColorStop(1, '#b77b58');
+    grad.addColorStop(0, '#f2c8aa');
+    grad.addColorStop(0.52, '#dda482');
+    grad.addColorStop(1, '#b97a57');
     ctx.fillStyle = grad;
     drawCapsule();
     ctx.fill();
 
-    // Subtle dorsal finger highlight
+    // Upper ridge catchlight
     const sheen = ctx.createLinearGradient(2, -r0 + 2, len - 2, 0);
-    sheen.addColorStop(0, 'rgba(255, 232, 214, 0.5)');
-    sheen.addColorStop(1, 'rgba(255, 232, 214, 0.15)');
+    sheen.addColorStop(0, 'rgba(255, 234, 218, 0.52)');
+    sheen.addColorStop(1, 'rgba(255, 234, 218, 0.14)');
     ctx.fillStyle = sheen;
     ctx.beginPath();
-    ctx.roundRect(2, -r0 + 2.2, len - 4, 7.5, 4);
+    ctx.roundRect(2, -r0 + 2, Math.max(4, len - 4), r0 * 0.62, 4);
     ctx.fill();
 
-    ctx.strokeStyle = 'rgba(116, 67, 42, 0.5)';
-    ctx.lineWidth = 1.4;
-    drawCapsule();
-    ctx.stroke();
-
-    return Texture.from(canvas);
-  }
-
-  private createDistalFingerTexture(isShadow: boolean): Texture {
-    const w = 76;
-    const h = 52;
-    const canvas = document.createElement('canvas');
-    canvas.width = w * HAND_HI_DPI;
-    canvas.height = h * HAND_HI_DPI;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return Texture.EMPTY;
-
-    ctx.scale(HAND_HI_DPI, HAND_HI_DPI);
-    ctx.translate(18, 26); // PIP joint pivot at (0,0), tip at (+32, 0)
-
-    const len = 32;
-    const r0 = 10.0;
-    const r1 = 8.4;
-
-    const drawCapsule = (): void => {
-      ctx.beginPath();
-      ctx.arc(0, 0, r0, Math.PI * 0.5, Math.PI * 1.5);
-      ctx.lineTo(len, -r1);
-      ctx.arc(len, 0, r1, -Math.PI * 0.5, Math.PI * 0.5);
-      ctx.closePath();
-    };
-
-    if (isShadow) {
-      ctx.fillStyle = 'rgba(26, 16, 10, 0.92)';
-      drawCapsule();
-      ctx.fill();
-      return Texture.from(canvas);
-    }
-
-    const grad = ctx.createLinearGradient(0, -r0, 0, r0);
-    grad.addColorStop(0, '#f2cab0');
-    grad.addColorStop(0.55, '#dfa886');
-    grad.addColorStop(1, '#ba7e5b');
-    ctx.fillStyle = grad;
-    drawCapsule();
-    ctx.fill();
-
-    // Subtle PIP knuckle crease
-    ctx.strokeStyle = 'rgba(138, 82, 54, 0.45)';
+    // Knuckle crease at joint origin
+    ctx.strokeStyle = 'rgba(135, 76, 46, 0.4)';
     ctx.lineWidth = 1.25;
     ctx.beginPath();
-    ctx.moveTo(0, -6);
-    ctx.lineTo(0, 6);
+    ctx.moveTo(0, -r0 * 0.58);
+    ctx.lineTo(0, r0 * 0.58);
     ctx.stroke();
 
-    ctx.strokeStyle = 'rgba(116, 67, 42, 0.5)';
+    ctx.strokeStyle = 'rgba(116, 66, 40, 0.5)';
     ctx.lineWidth = 1.35;
     drawCapsule();
     ctx.stroke();
 
-    // Realistic fingernail at tip with crescent & glossy specular sheen
-    const nailX = len - 2.2;
-    const nailY = -0.6;
-    const nailGrad = ctx.createLinearGradient(nailX - 7, nailY - 4, nailX + 7, nailY + 4);
-    nailGrad.addColorStop(0, '#f2d0be');
-    nailGrad.addColorStop(0.45, '#faebe2');
-    nailGrad.addColorStop(1, '#ffffff');
-    ctx.fillStyle = nailGrad;
-    ctx.beginPath();
-    ctx.ellipse(nailX, nailY, 7.2, 4.8, 0, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.strokeStyle = 'rgba(156, 102, 74, 0.52)';
-    ctx.lineWidth = 1.0;
-    ctx.stroke();
+    if (hasNail) {
+      const nailX = len - 1.8;
+      const nailY = -0.5;
+      const nailGrad = ctx.createLinearGradient(nailX - 7, nailY - 4, nailX + 7, nailY + 4);
+      nailGrad.addColorStop(0, '#f2d0be');
+      nailGrad.addColorStop(0.45, '#faebe2');
+      nailGrad.addColorStop(1, '#ffffff');
+      ctx.fillStyle = nailGrad;
+      ctx.beginPath();
+      ctx.ellipse(nailX, nailY, 7.0, 4.7, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(156, 98, 70, 0.52)';
+      ctx.lineWidth = 1.0;
+      ctx.stroke();
 
-    // Glossy specular highlight on nail
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.72)';
-    ctx.beginPath();
-    ctx.ellipse(nailX + 1.4, nailY - 1.5, 3.2, 1.3, 0, 0, Math.PI * 2);
-    ctx.fill();
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.75)';
+      ctx.beginPath();
+      ctx.ellipse(nailX + 1.4, nailY - 1.5, 3.1, 1.3, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
 
     return Texture.from(canvas);
   }
@@ -479,11 +566,13 @@ export class HandRenderer {
   triggerSnapFlick(sharpenerX: number, sharpenerY: number, angle: number): void {
     this.lastSharpenerPos = { x: sharpenerX, y: sharpenerY };
     this.lastAngle = angle;
-    this.snapProgress = 0;
-    this.retractTimer = 360;
+    this.retractTimer = this.retractDurationMs;
+    this.fingerPhysics.triggerSnap();
+
+    const proj = this.perspective.projectPoint(sharpenerX, sharpenerY);
     this.ripplePos = {
-      x: sharpenerX - Math.cos(angle) * 20,
-      y: sharpenerY - Math.sin(angle) * 20,
+      x: proj.x - Math.cos(angle + BOOK_TILT_RAD) * 20,
+      y: proj.y - Math.sin(angle + BOOK_TILT_RAD) * 20,
     };
     this.rippleRadius = 8;
     this.rippleAlpha = 0.48;
@@ -497,46 +586,63 @@ export class HandRenderer {
   ): void {
     this.updateRipple(dtMs);
 
+    const proj = this.perspective.projectPoint(sharpenerX, sharpenerY);
+
     if (aim.isAiming && aim.power > 0.01) {
       this.lastAngle = aim.angle;
       this.lastSharpenerPos = { x: sharpenerX, y: sharpenerY };
-      this.snapProgress = -1;
       this.retractTimer = 0;
+      if (this.fingerPhysics.isReleasing) {
+        this.fingerPhysics.resetToIdle();
+      }
+      this.fingerPhysics.step(aim.power, dtMs);
 
-      this.drawTrajectoryGuide(sharpenerX, sharpenerY, aim.angle, aim.power);
-      this.drawHandPose(sharpenerX, sharpenerY, aim.angle, aim.power, 0, 1);
+      this.drawTrajectoryGuide(proj.x, proj.y, aim.angle, aim.power);
+      this.drawHandPose(proj.x, proj.y, aim.angle, false, 1);
       return;
     }
 
     this.guideGfx.clear();
     this.gaugeBadge.visible = false;
 
-    if (this.snapProgress >= 0) {
-      this.snapProgress = Math.min(1, this.snapProgress + dtMs / 105);
-      // Fast snap ease-out
-      const snapEase = 1 - Math.pow(1 - this.snapProgress, 3);
-      const fadeAlpha = this.snapProgress >= 1 ? Math.max(0, this.retractTimer / 280) : 1;
+    if (aim.isPositioning) {
+      this.lastSharpenerPos = { x: sharpenerX, y: sharpenerY };
+      if (this.fingerPhysics.isReleasing) {
+        this.fingerPhysics.resetToIdle();
+      }
+      this.fingerPhysics.step(0, dtMs);
+      this.drawHandPose(proj.x, proj.y, WRIST_NATURAL_ANGLE + 0.25, true, 0.94);
+      return;
+    }
 
-      this.drawHandPose(
+    if (this.fingerPhysics.isReleasing) {
+      this.fingerPhysics.step(0, dtMs);
+      this.retractTimer -= dtMs;
+      const retractProgress = Math.max(0, Math.min(1, 1 - this.retractTimer / this.retractDurationMs));
+      const fadeAlpha =
+        retractProgress < 0.45 ? 1 : Math.max(0, 1 - (retractProgress - 0.45) / 0.55);
+
+      const lastProj = this.perspective.projectPoint(
         this.lastSharpenerPos.x,
-        this.lastSharpenerPos.y,
+        this.lastSharpenerPos.y
+      );
+      this.drawHandPose(
+        lastProj.x + retractProgress * 18,
+        lastProj.y + retractProgress * 22,
         this.lastAngle,
-        0,
-        snapEase,
+        false,
         fadeAlpha
       );
 
-      if (this.snapProgress >= 1) {
-        this.retractTimer -= dtMs;
-        if (this.retractTimer <= 0) {
-          this.snapProgress = -1;
-          this.handRig.visible = false;
-          this.shadowRig.visible = false;
-        }
+      if (this.retractTimer <= 0) {
+        this.fingerPhysics.resetToIdle();
+        this.handRig.visible = false;
+        this.shadowRig.visible = false;
       }
       return;
     }
 
+    this.fingerPhysics.step(0, dtMs);
     this.handRig.visible = false;
     this.shadowRig.visible = false;
   }
@@ -570,8 +676,9 @@ export class HandRenderer {
     this.guideGfx.clear();
     this.gaugeBadge.visible = false;
 
-    const cos = Math.cos(angle);
-    const sin = Math.sin(angle);
+    const projAngle = angle + BOOK_TILT_RAD;
+    const cos = Math.cos(projAngle);
+    const sin = Math.sin(projAngle);
 
     // Muted pencil-graphite trajectory ticks
     const dotCount = 7;
@@ -586,13 +693,13 @@ export class HandRenderer {
         .fill({ color: 0x3b3d42, alpha });
     }
 
-    // Bold Curved Force & Angle Gauge above the sharpener (#e85226 -> #f5a623 -> #4ade58)
+    // Bold Curved Force & Angle Gauge above the projected sharpener (#e85226 -> #f5a623 -> #4ade58)
     const gaugeCx = Math.max(140, Math.min(1140, sx));
     const gaugeCy = Math.max(175, sy - 72);
     const arcRadius = 104;
     const bandWidth = 22;
-    const rIn = arcRadius - bandWidth * 0.5; // 93
-    const rOut = arcRadius + bandWidth * 0.5; // 115
+    const rIn = arcRadius - bandWidth * 0.5;
+    const rOut = arcRadius + bandWidth * 0.5;
     const arcStart = -Math.PI * 0.82;
     const arcEnd = -Math.PI * 0.18;
     const arcSpan = arcEnd - arcStart;
@@ -616,7 +723,6 @@ export class HandRenderer {
     for (let i = 0; i < steps; i++) {
       const tMid = (i + 0.5) / steps;
       const a0 = arcStart + i * stepSpan;
-      // Slight overlap (+0.004 rad) avoids sub-pixel hairline gaps between slices
       const a1 = i === steps - 1 ? arcEnd : a0 + stepSpan + 0.004;
       const color =
         tMid <= 0.5
@@ -666,7 +772,6 @@ export class HandRenderer {
       alpha: 0.58,
     });
 
-    // Crisp radial ticks (major boundaries & minor subdivisions)
     const majorTicks = [arcStart, seg1End, seg2End, arcEnd];
     for (const tickAngle of majorTicks) {
       const dx = Math.cos(tickAngle);
@@ -687,7 +792,7 @@ export class HandRenderer {
         .stroke({ color: 0x241c14, width: 1.6, cap: 'butt', alpha: 0.55 });
     }
 
-    // 4. Sculpted 3D bright green directional arrow chevron (#68ff4d) pointing onto activeEnd
+    // 4. Sculpted 3D bright green directional arrow chevron (#68ff4d)
     const ux = Math.cos(activeEnd);
     const uy = Math.sin(activeEnd);
     const tx = -uy;
@@ -712,7 +817,6 @@ export class HandRenderer {
       gaugeCx + ux * headBaseR - tx * 12.5,
       gaugeCy + uy * headBaseR - ty * 12.5,
     ];
-    // Darker emerald lower bevel facet
     const rightFacet = [
       gaugeCx + ux * tipR,
       gaugeCy + uy * tipR,
@@ -725,7 +829,6 @@ export class HandRenderer {
       gaugeCx + ux * tailR,
       gaugeCy + uy * tailR,
     ];
-    // Bright highlight upper-left bevel facet
     const leftFacet = [
       gaugeCx + ux * tipR,
       gaugeCy + uy * tipR,
@@ -766,61 +869,115 @@ export class HandRenderer {
   }
 
   /**
-   * Positions the scaled tabletop hand rig behind the sharpener along `angle`
-   * and articulates the two-segment index finger (`cockPower` -> `snapAmount`).
+   * Positions the full tabletop hand rig behind the projected sharpener with
+   * natural bottom-right wrist orientation and 3-segment MCP->PIP->DIP articulation.
    */
   private drawHandPose(
     sx: number,
     sy: number,
-    angle: number,
-    cockPower: number,
-    snapAmount: number,
+    aimAngle: number,
+    isRepositioning: boolean,
     alpha: number
   ): void {
     this.handRig.visible = true;
     this.shadowRig.visible = true;
 
-    const handOffsetBack = 76 + cockPower * 16 - snapAmount * 14;
-    const hx = sx - Math.cos(angle) * handOffsetBack;
-    const hy = sy - Math.sin(angle) * handOffsetBack;
+    const tension = this.fingerPhysics.springTension;
+    const releasing = this.fingerPhysics.isReleasing;
+    const releasePos = this.fingerPhysics.releasePos;
+
+    // Ergonomic wrist bias toward bottom-right tabletop corner while staying behind sharpener
+    const projAimAngle = aimAngle + BOOK_TILT_RAD;
+    const wristDiff = shortestAngleDiff(projAimAngle, WRIST_NATURAL_ANGLE);
+    const clampedBias = Math.max(-0.28, Math.min(0.28, wristDiff * 0.35));
+    const handAngle = projAimAngle + clampedBias;
+
+    const offsetBack = isRepositioning
+      ? 78
+      : releasing
+        ? 68 - Math.min(1.1, Math.max(-0.4, releasePos)) * 14
+        : 62 + tension * 15;
+
+    const hx = sx - Math.cos(projAimAngle) * offsetBack;
+    const hy = sy - Math.sin(projAimAngle) * offsetBack;
 
     this.handRig.position.set(hx, hy);
-    this.handRig.rotation = angle;
+    this.handRig.rotation = handAngle;
+    this.handRig.scale.set(1.06);
     this.handRig.alpha = alpha;
 
-    // Shadow sits slightly down-right on the paper
-    this.shadowRig.position.set(hx + 9, hy + 12);
-    this.shadowRig.rotation = angle;
-    this.shadowRig.alpha = alpha * 0.28;
+    // Directional warm-lamp shadow shifts smoothly with finger tension lift
+    const lift = this.fingerPhysics.contactLiftPx;
+    this.shadowRig.position.set(hx + 10 + lift * 0.7, hy + 13 + lift);
+    this.shadowRig.rotation = handAngle;
+    this.shadowRig.scale.set(1.06);
+    this.shadowRig.alpha = alpha * Math.max(0.18, 0.3 - lift * 0.012);
 
-    // Articulated index finger kinematics:
-    // - Neutral/cocked aim: coiled cleanly behind sharpener against thumb pad
-    // - Snapped (`snapAmount`): whips straight forward (+X) to flick sharpener
-    const knuckleX = 14;
-    const knuckleY = -4;
-    const proxLen = 36;
+    // Thumb braces from upper-left (-Y) and counter-tenses gently during load
+    const thumbX = -24;
+    const thumbY = -27;
+    const thumbRot = isRepositioning
+      ? -0.22
+      : releasing
+        ? -0.26 + Math.max(0, releasePos) * 0.08
+        : -0.24 - tension * 0.14;
 
-    const proxAngle =
-      snapAmount > 0
-        ? (1 - snapAmount) * 0.45 - snapAmount * 0.05
-        : 0.58 + cockPower * 0.28;
-    const distRelAngle =
-      snapAmount > 0
-        ? (1 - snapAmount) * -1.4 + snapAmount * 0.07
-        : -1.95 - cockPower * 0.32;
+    this.thumbSprite.position.set(thumbX, thumbY);
+    this.thumbSprite.rotation = thumbRot;
+    this.thumbShadowSprite.position.set(thumbX, thumbY);
+    this.thumbShadowSprite.rotation = thumbRot;
 
-    const pipX = knuckleX + Math.cos(proxAngle) * proxLen;
-    const pipY = knuckleY + Math.sin(proxAngle) * proxLen;
-    const distWorldAngle = proxAngle + distRelAngle;
+    // 3-segment Index Finger kinematics (MCP -> PIP -> DIP)
+    const mcpX = 9;
+    const mcpY = -4;
+    const proxLen = 30;
+    const midLen = 22;
 
-    this.proxFingerSprite.position.set(knuckleX, knuckleY);
-    this.proxFingerSprite.rotation = proxAngle;
-    this.distalFingerSprite.position.set(pipX, pipY);
-    this.distalFingerSprite.rotation = distWorldAngle;
+    // Keep finger aligned behind sharpener relative to local hand frame
+    const localAimCorrection = -clampedBias;
 
-    this.proxShadowSprite.position.set(knuckleX, knuckleY);
-    this.proxShadowSprite.rotation = proxAngle;
-    this.distalShadowSprite.position.set(pipX, pipY);
-    this.distalShadowSprite.rotation = distWorldAngle;
+    let mcpAngle: number;
+    let pipRel: number;
+    let dipRel: number;
+
+    if (isRepositioning) {
+      // Relaxed cradle poise beside the vertical sharpener along FOOTER AREA
+      mcpAngle = localAimCorrection + 0.34;
+      pipRel = -0.68;
+      dipRel = -0.45;
+    } else if (releasing) {
+      // Ballistic whip toward straight extended (+X) with damped harmonic overshoot
+      const s = releasePos; // ~ -0.4 -> +1.15 -> 1.0
+      mcpAngle = localAimCorrection + (1 - s) * 0.58 - s * 0.04;
+      pipRel = (1 - s) * -1.35 + s * 0.06;
+      dipRel = (1 - s) * -0.95 + s * 0.05;
+    } else {
+      // Elastic progressive curl under load toward thumb pad
+      mcpAngle = localAimCorrection + 0.48 + tension * 0.34;
+      pipRel = -1.25 - tension * 0.42;
+      dipRel = -0.78 - tension * 0.32;
+    }
+
+    const pipX = mcpX + Math.cos(mcpAngle) * proxLen;
+    const pipY = mcpY + Math.sin(mcpAngle) * proxLen;
+    const midWorld = mcpAngle + pipRel;
+
+    const dipX = pipX + Math.cos(midWorld) * midLen;
+    const dipY = pipY + Math.sin(midWorld) * midLen;
+    const distWorld = midWorld + dipRel;
+
+    this.proxFingerSprite.position.set(mcpX, mcpY);
+    this.proxFingerSprite.rotation = mcpAngle;
+    this.midFingerSprite.position.set(pipX, pipY);
+    this.midFingerSprite.rotation = midWorld;
+    this.distFingerSprite.position.set(dipX, dipY);
+    this.distFingerSprite.rotation = distWorld;
+
+    this.proxShadowSprite.position.set(mcpX, mcpY);
+    this.proxShadowSprite.rotation = mcpAngle;
+    this.midShadowSprite.position.set(pipX, pipY);
+    this.midShadowSprite.rotation = midWorld;
+    this.distShadowSprite.position.set(dipX, dipY);
+    this.distShadowSprite.rotation = distWorld;
   }
 }
