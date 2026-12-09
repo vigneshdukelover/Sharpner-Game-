@@ -678,7 +678,10 @@ export class GameApp {
       }
     }
 
-    const state = this.physics.step(dtMs);
+    const state =
+      this.roundState === 'sliding' && !this.pendingFlickImpulse
+        ? this.physics.step(dtMs)
+        : this.getIdleSharpenerState();
     this.sharpenerRenderer.update(state, dtMs);
     this.bookRenderer.renderKnockables(this.physics.getKnockables());
     this.flickController.setSharpenerPosition(state.x, state.y);
@@ -707,6 +710,25 @@ export class GameApp {
     this.bookRenderer.renderPaperclip(level.paperclip, this.paperclipCollectedThisRun, dtMs);
 
     this.evaluateRoundState(state, level);
+  }
+
+  private getIdleSharpenerState(): SharpenerState {
+    const body = this.physics.sharpener;
+    const surface = this.surfaceModel.sampleSurface(body.position.x, body.position.y);
+    return {
+      x: body.position.x,
+      y: body.position.y,
+      angle: body.angle,
+      vx: 0,
+      vy: 0,
+      angularVelocity: 0,
+      speed: 0,
+      elevation: surface.height,
+      isMoving: false,
+      outOfBounds: surface.outOfBounds,
+      fallProgress: 0,
+      surface,
+    };
   }
 
   private evaluateRoundState(state: SharpenerState, level: BookLevelSpec): void {

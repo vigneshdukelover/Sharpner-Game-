@@ -88,6 +88,15 @@ Executed via parallel layer-owning swarm and verified in `1280x720` headless Chr
 - **Layer 5 (`HudOverlay.ts`, `TutorialHint.ts`, `GameApp.ts`)**: Top-left `Sharpner / Flick` emblem + frosted `Level / Points` card (`24..326`), top-center utility bar (`430..820`), 4 vertical top-right dark frosted pills (`1100..1256`, `y=14..168`), open bottom prompt/telemetry + `Streak`/`Time Left`, and `TutorialHint` positioned above the sharpener (`y: -46`).
 - **Final Visual Polish**: Shifted `HudOverlay` bottom row (`promptText`/`streakText` to `y=678`, `telemetryText`/`timerText` to `y=702`) clear of the bottom book cover, and replaced the opaque grey pill behind `FOOTER AREA` in `BookRenderer.ts` with `0xfbf6ea` text (`0x1a1e26` `width: 3` outline + `0x12151c` drop shadow).
 
+### Dedicated UI Parity Rebuild (High-DPI Canvas2D & Aiming Freeze)
+Executed across all 6 visual layers and verified via `1280x720` headless Chrome screenshots (`page1-idle.png`, `page1-aiming.png`, `RUNTIME_ERRORS: []`):
+- **`StoryIllustrationRenderer.ts`**: Upgraded all 8 scenes to `2x` offscreen Canvas2D painterly watercolor sprites (`Texture.from(canvas)` with `tex.destroy(true)` cleanup) fading smoothly to `alpha = 0` with zero rectangular boxes, borderless idle state, and organically curved Ch. 1 `cat` tabby forehead stripes.
+- **`DeskSceneRenderer.ts`**: Added realistic top-left metallic study-lamp base (`x~48..95`) and photographic Canvas2D radial/conic top-right lamp dome & light beam, preserving bottom-right spiral notepad + pen below `y=360`.
+- **`BookRenderer.ts`**: Removed rectangular tan boxes behind prose (`redrawTextBlocks`), replaced banded spine stripes with smooth Canvas2D open-book arch/spine-crease gradient shading + sunlit right-page glow, and upgraded `FOOTER AREA` to a luminous neon crimson horizon beam.
+- **`SharpenerRenderer.ts` & `HandRenderer.ts`**: Rebuilt sharpener via `3x` Canvas2D gradients (`62x40`, `r=44` yellow halo); rebuilt `HandRenderer` via `2x` Canvas2D shaded palm/thumb/articulated index rig (`handOffsetBack = 76 + cockPower * 16 - snapAmount * 14` for fuller tabletop framing) + bold `104px` Force Arc (`#e85226 -> #f5a623 -> #4ade58`), 3D green chevron, and `134x48` Force/Angle pill (`[-180, 180]` aligned).
+- **`HudOverlay.ts` & `TutorialHint.ts`**: Added `2x` Canvas2D gradient `Sharpner / Flick` emblem, cached 3D Heart/Coin/Lightning icons, frosted glass pill bevels, crisp white bottom telemetry (`y=676`/`702`), and `TutorialHint` at `y=-48`.
+- **`GameApp.ts`**: Skipped `physics.step(dtMs)` while `roundState === 'aiming'` so positioning near the center spine (`x=620`) stays stationary with `isMoving: false` and the yellow halo visible until flicked; changes slated to sync to `origin/main` after final verification.
+
 ---
 
 ## 4. Hard-Won Invariants & Gotchas (Never Regress)
@@ -127,5 +136,6 @@ Append an entry below whenever modifying gameplay, physics, levels, rendering, H
 | Date | Author / Agent | Files Touched | Summary of Change & Rationale | Verification (`npm test` / `typecheck` / builds) |
 | :--- | :--- | :--- | :--- | :--- |
 | 2026-12-09 | coordinator | `.gitignore`, `MEMORY.md` | Initialized git (`main`), ignored build/dependency artifacts (`node_modules/`, `dist/`), and pushed baseline repository to private GitHub `origin` | `npm test` (28/28), `npm run typecheck` (Exit 0) |
+| 2026-12-09 | UI parity swarm | `StoryIllustrationRenderer.ts`, `DeskSceneRenderer.ts`, `BookRenderer.ts`, `SharpenerRenderer.ts`, `HandRenderer.ts`, `HudOverlay.ts`, `TutorialHint.ts`, `GameApp.ts`, `ARCHITECTURE.md`, `MEMORY.md` | Dedicated UI Parity Rebuild: high-DPI Canvas2D painterly illustrations/props/sharpener/hand/HUD icons, smooth spine gradient & borderless prose, `handOffsetBack = 76` & `104px` Force Arc, aiming-state physics freeze (`GameApp.ts`), and doc sync (to push to `origin/main` post-verification) | `1280x720` headless Chrome verified (`RUNTIME_ERRORS: []`), `npm test` (28/28), `npm run typecheck` (Exit 0); full portal verification pending `@portal-verifier` |
 | 2026-12-09 | coordinator | `rules.md`, `ARCHITECTURE.md`, `MEMORY.md` | Created persistent project `rules.md` (workflow patterns, visual/code invariants, verification gate, doc & GitHub sync protocol) and synced file map/tracker | `npm test` (28/28), `npm run typecheck` (Exit 0) |
 | _YYYY-MM-DD_ | _agent-or-dev_ | _file paths_ | _concise summary & why_ | _command results_ |

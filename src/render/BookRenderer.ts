@@ -19,8 +19,9 @@ import { StoryIllustrationRenderer } from './StoryIllustrationRenderer';
 
 /**
  * Renders the open storybook spread with rich teal-blue cloth hardcover, curved cream
- * page-stack leaves, spine-valley shading, soft parchment text blocks, full-color
- * illustrations, glowing crimson Footer Launch Line, stationery obstacles, and knockables.
+ * page-stack leaves, smooth Canvas2D open-book arch & spine-crease shading, sunlit
+ * right-page lamp glow, clean book-ink text paragraphs, full-color illustrations,
+ * luminous crimson Footer Launch Line, stationery obstacles, and knockables.
  */
 export class BookRenderer {
   readonly root = new Container();
@@ -33,13 +34,20 @@ export class BookRenderer {
   private illustrationRenderer = new StoryIllustrationRenderer();
   private knockablesLayer = new Container();
   private paperclipGfx = new Graphics();
-  private paperGrainTexture: Texture;
+
+  private readonly paperGrainTexture: Texture;
+  private readonly pageLampTexture: Texture;
+  private readonly footerGlowTexture: Texture;
+  private archShadingTexture: Texture | null = null;
 
   private activeLevel: BookLevelSpec | null = null;
   private pulseTime = 0;
 
   constructor(private readonly surfaceModel: BookSurfaceModel) {
     this.paperGrainTexture = this.createPaperGrainTexture();
+    this.pageLampTexture = this.createPageLampTexture();
+    this.footerGlowTexture = this.createFooterGlowTexture();
+
     this.root.addChild(
       this.coverLayer,
       this.pagesLayer,
@@ -154,6 +162,12 @@ export class BookRenderer {
     this.pagesLayer.removeChildren().forEach((c) => c.destroy({ children: true }));
     this.markingsLayer.removeChildren().forEach((c) => c.destroy({ children: true }));
 
+    // Prevent GPU texture leaks across level reloads
+    if (this.archShadingTexture) {
+      this.archShadingTexture.destroy(true);
+      this.archShadingTexture = null;
+    }
+
     const { x, y, width, height, spineX, rightEdge, bottomEdge } = BOOK_BOUNDS;
     const halfW = width * 0.5;
     const { left: leftThick, right: rightThick } = this.surfaceModel.getSideThickness();
@@ -224,12 +238,18 @@ export class BookRenderer {
     stackGfx
       .moveTo(x - leftEdgeThickness, bottomEdge + Math.round(bottomStackDepth * 0.72))
       .quadraticCurveTo(x + halfW * 0.45, bottomEdge + bottomStackDepth + 4, spineX, bottomEdge + 5)
-      .quadraticCurveTo(spineX + halfW * 0.55, bottomEdge + bottomStackDepth + 4, rightEdge + rightEdgeThickness, bottomEdge + Math.round(bottomStackDepth * 0.72))
+      .quadraticCurveTo(
+        spineX + halfW * 0.55,
+        bottomEdge + bottomStackDepth + 4,
+        rightEdge + rightEdgeThickness,
+        bottomEdge + Math.round(bottomStackDepth * 0.72)
+      )
       .stroke({ color: 0x9b8e78, width: 1.1, alpha: 0.7 });
     this.pagesLayer.addChild(stackGfx);
 
-    const leftTint = level.theme === 'storybook' ? 0xf7efe0 : 0xf6efe1;
-    const rightTint = level.theme === 'storybook' ? 0xfaf4e6 : 0xf9f3e7;
+    // Base warm cream paper sheets
+    const leftTint = level.theme === 'storybook' ? 0xf6eedf : 0xf5ede0;
+    const rightTint = level.theme === 'storybook' ? 0xfaf3e4 : 0xf9f2e5;
     const paperBase = new Graphics()
       .roundRect(x, y, halfW, height, 3)
       .fill({ color: leftTint })
@@ -241,107 +261,94 @@ export class BookRenderer {
     grainSprite.position.set(x, y);
     grainSprite.width = width;
     grainSprite.height = height;
-    grainSprite.alpha = 0.26;
+    grainSprite.alpha = 0.24;
     this.pagesLayer.addChild(grainSprite);
 
-    // Physical page curvature shading driven directly by BookSurfaceModel
-    const shading = new Graphics();
-    const strips = 84;
-    const stripW = width / strips;
-    const midY = y + height * 0.5;
-    for (let i = 0; i < strips; i++) {
-      const sx = x + i * stripW;
-      const h = this.surfaceModel.computeHeight(sx + stripW * 0.5, midY);
-      if (h < 0.72) {
-        const shadowAlpha = Math.pow(1 - h / 0.72, 1.5) * 0.25;
-        shading.rect(sx, y, stripW + 0.6, height).fill({ color: 0x3b2a1d, alpha: shadowAlpha });
-      } else {
-        const highlightAlpha = Math.min(0.14, (h - 0.72) * 0.18);
-        shading.rect(sx, y, stripW + 0.6, height).fill({ color: 0xfffcf5, alpha: highlightAlpha });
-      }
-    }
+    // Smooth per-pixel Canvas2D open-book arch & spine crease shadow (zero banded stripes)
+    this.archShadingTexture = this.createArchShadingTexture();
+    const archSprite = new Sprite(this.archShadingTexture);
+    archSprite.position.set(x, y);
+    archSprite.width = width;
+    archSprite.height = height;
+    this.pagesLayer.addChild(archSprite);
 
-    // Warm golden study-lamp wash bathing the upper-right page corner
-    const pageLampGlow = new Graphics();
-    pageLampGlow.ellipse(rightEdge - 95, y + 65, 290, 175).fill({ color: 0xffd788, alpha: 0.08 });
-    pageLampGlow.ellipse(rightEdge - 70, y + 40, 195, 115).fill({ color: 0xfff2c7, alpha: 0.1 });
-    // Mask page lamp wash strictly to the open right page bounds
-    const pageLampMask = new Graphics().rect(spineX, y, halfW, height).fill({ color: 0xffffff });
-    pageLampGlow.mask = pageLampMask;
-    this.pagesLayer.addChild(pageLampMask, pageLampGlow);
+    // Rich sunlit cream paper lamp glow over the right spread (masked strictly to open spread)
+    const spreadLampMask = new Graphics()
+      .roundRect(x, y, width, height, 3)
+      .fill({ color: 0xffffff });
+    const pageLampSprite = new Sprite(this.pageLampTexture);
+    pageLampSprite.anchor.set(0.5);
+    pageLampSprite.position.set(rightEdge - 140, y + 115);
+    pageLampSprite.width = 760;
+    pageLampSprite.height = 540;
+    pageLampSprite.mask = spreadLampMask;
+    this.pagesLayer.addChild(spreadLampMask, pageLampSprite);
 
-    // Center stitched spine crease & V-notch shading
-    shading
+    // Center stitched spine crease & subtle top/bottom binding V-notches
+    const spineGfx = new Graphics()
       .poly([spineX - 7, y, spineX + 7, y, spineX, y + 12])
-      .fill({ color: 0x2c2017, alpha: 0.32 })
+      .fill({ color: 0x2a1d14, alpha: 0.36 })
       .poly([spineX - 8, bottomEdge, spineX + 8, bottomEdge, spineX, bottomEdge - 14])
-      .fill({ color: 0x2c2017, alpha: 0.36 })
+      .fill({ color: 0x2a1d14, alpha: 0.4 })
       .moveTo(spineX, y)
       .lineTo(spineX, bottomEdge)
-      .stroke({ color: 0x726452, width: 1.5, alpha: 0.78 });
+      .stroke({ color: 0x6b5d4c, width: 1.4, alpha: 0.72 });
     for (let sy = y + 48; sy < bottomEdge - 30; sy += 64) {
-      shading.roundRect(spineX - 2, sy, 4, 14, 1.5).fill({ color: 0xc2b7a3, alpha: 0.85 });
+      spineGfx.roundRect(spineX - 1.5, sy, 3, 13, 1.5).fill({ color: 0xc5baa6, alpha: 0.8 });
     }
-    this.pagesLayer.addChild(shading);
+    this.pagesLayer.addChild(spineGfx);
 
     this.drawThemeMarkings(level);
 
-    // Upgraded Footer Launch Line: glowing crimson horizontal rail + crisp white FOOTER AREA label
+    // Upgraded luminous crimson/red neon FOOTER AREA horizon beam
+    const footerBeamSprite = new Sprite(this.footerGlowTexture);
+    footerBeamSprite.anchor.set(0.5);
+    footerBeamSprite.position.set(spineX, FOOTER_LAUNCH_Y);
+    footerBeamSprite.width = width - 8;
+    footerBeamSprite.height = 54;
+
     const footerGfx = new Graphics()
-      // Soft ambient crimson wash band along the rail
-      .rect(x + 8, FOOTER_LAUNCH_Y - 14, width - 16, 28)
-      .fill({ color: 0xdc2626, alpha: 0.07 })
-      // Multi-pass red glow strokes
-      .moveTo(x + 8, FOOTER_LAUNCH_Y)
-      .lineTo(rightEdge - 8, FOOTER_LAUNCH_Y)
-      .stroke({ color: 0xef4444, width: 16, alpha: 0.13 })
-      .moveTo(x + 8, FOOTER_LAUNCH_Y)
-      .lineTo(rightEdge - 8, FOOTER_LAUNCH_Y)
-      .stroke({ color: 0xef4444, width: 8, alpha: 0.26 })
-      .moveTo(x + 8, FOOTER_LAUNCH_Y)
-      .lineTo(rightEdge - 8, FOOTER_LAUNCH_Y)
-      .stroke({ color: 0xef4444, width: 4, alpha: 0.52 })
-      // Bright 0xef4444 core line + hot inner filament
-      .moveTo(x + 8, FOOTER_LAUNCH_Y)
-      .lineTo(rightEdge - 8, FOOTER_LAUNCH_Y)
-      .stroke({ color: 0xef4444, width: 2.2, alpha: 0.98 })
+      // Crisp bright 0xef4444 core & hot white-pink 0xffe4e6 filament
+      .moveTo(x + 12, FOOTER_LAUNCH_Y)
+      .lineTo(rightEdge - 12, FOOTER_LAUNCH_Y)
+      .stroke({ color: 0xef4444, width: 2.6, alpha: 0.96 })
       .moveTo(FOOTER_RAIL_MIN_X, FOOTER_LAUNCH_Y)
       .lineTo(FOOTER_RAIL_MAX_X, FOOTER_LAUNCH_Y)
-      .stroke({ color: 0xffb8b8, width: 0.9, alpha: 0.82 })
-      // Subtle rail boundary ticks at playable clamp edges
+      .stroke({ color: 0xffe4e6, width: 1.2, alpha: 0.9 })
+      // Subtle rail boundary clamp ticks
       .moveTo(FOOTER_RAIL_MIN_X, FOOTER_LAUNCH_Y - 7)
       .lineTo(FOOTER_RAIL_MIN_X, FOOTER_LAUNCH_Y + 7)
       .moveTo(FOOTER_RAIL_MAX_X, FOOTER_LAUNCH_Y - 7)
       .lineTo(FOOTER_RAIL_MAX_X, FOOTER_LAUNCH_Y + 7)
-      .stroke({ color: 0xef4444, width: 2, alpha: 0.72 });
+      .stroke({ color: 0xef4444, width: 2, alpha: 0.78 });
 
     const footerShadow = new Text({
       text: 'FOOTER AREA',
       style: {
         fontFamily: '"Trebuchet MS", "Segoe UI", sans-serif',
-        fontSize: 13.5,
+        fontSize: 14,
         fontWeight: '800',
-        letterSpacing: 0.8,
-        fill: 0x12151c,
+        letterSpacing: 0.9,
+        fill: 0x0e1118,
       },
     });
-    footerShadow.alpha = 0.65;
+    footerShadow.alpha = 0.72;
     footerShadow.anchor.set(0.5, 1);
-    footerShadow.position.set(spineX, FOOTER_LAUNCH_Y - 7.5);
+    footerShadow.position.set(spineX, FOOTER_LAUNCH_Y - 8.5);
 
     const footerLabel = new Text({
       text: 'FOOTER AREA',
       style: {
         fontFamily: '"Trebuchet MS", "Segoe UI", sans-serif',
-        fontSize: 13.5,
+        fontSize: 14,
         fontWeight: '800',
-        letterSpacing: 0.8,
-        fill: 0xfbf6ea,
-        stroke: { color: 0x1a1e26, width: 3 },
+        letterSpacing: 0.9,
+        fill: 0xffffff,
+        stroke: { color: 0x161920, width: 3.2 },
       },
     });
     footerLabel.anchor.set(0.5, 1);
-    footerLabel.position.set(spineX, FOOTER_LAUNCH_Y - 9);
+    footerLabel.position.set(spineX, FOOTER_LAUNCH_Y - 10);
 
     const numStyle = {
       fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace',
@@ -385,6 +392,7 @@ export class BookRenderer {
     rightNote.position.set(spineX + 42, y + 24);
 
     this.markingsLayer.addChild(
+      footerBeamSprite,
       footerGfx,
       footerShadow,
       footerLabel,
@@ -399,33 +407,23 @@ export class BookRenderer {
   private redrawTextBlocks(blocks: TextBlockSpec[]): void {
     this.textLayer.removeChildren().forEach((c) => c.destroy({ children: true }));
 
+    // Printed book prose sits directly on sunlit parchment with zero box fill or border
     for (const block of blocks) {
-      const container = new Container();
-      container.position.set(block.x, block.y);
-
-      const hw = block.width * 0.5;
-      const hh = block.height * 0.5;
-
-      // Soft warm-tinted parchment wash with NO harsh box border stroke at idle
-      const box = new Graphics()
-        .roundRect(-hw, -hh, block.width, block.height, 8)
-        .fill({ color: 0xe6dcc5, alpha: 0.24 });
-
       const txt = new Text({
         text: block.lines.join('\n'),
         style: {
           fontFamily: '"Palatino Linotype", "Book Antiqua", serif',
           fontSize: 14,
           lineHeight: 19,
-          fill: 0x2f2821,
+          fill: 0x2b241d,
           wordWrap: true,
           wordWrapWidth: block.width - 18,
         },
       });
       txt.anchor.set(0.5);
+      txt.position.set(block.x, block.y);
 
-      container.addChild(box, txt);
-      this.textLayer.addChild(container);
+      this.textLayer.addChild(txt);
     }
   }
 
@@ -439,16 +437,16 @@ export class BookRenderer {
         gfx
           .moveTo(x + 18, ly)
           .lineTo(spineX - 16, ly)
-          .stroke({ color: 0x8fb0d4, width: 1, alpha: 0.36 });
+          .stroke({ color: 0x8fb0d4, width: 1, alpha: 0.34 });
         gfx
           .moveTo(spineX + 16, ly)
           .lineTo(x + width - 18, ly)
-          .stroke({ color: 0x8fb0d4, width: 1, alpha: 0.36 });
+          .stroke({ color: 0x8fb0d4, width: 1, alpha: 0.34 });
       }
       gfx
         .moveTo(x + 32, y + 10)
         .lineTo(x + 32, y + height - 10)
-        .stroke({ color: 0xc9645e, width: 1.2, alpha: 0.36 });
+        .stroke({ color: 0xc9645e, width: 1.2, alpha: 0.34 });
     } else if (level.theme === 'grid') {
       const grid = 24;
       for (let gx = x + 24; gx < x + width - 18; gx += grid) {
@@ -456,31 +454,31 @@ export class BookRenderer {
         gfx
           .moveTo(gx, y + 16)
           .lineTo(gx, FOOTER_LAUNCH_Y - 24)
-          .stroke({ color: 0x86a89b, width: 0.85, alpha: 0.28 });
+          .stroke({ color: 0x86a89b, width: 0.85, alpha: 0.26 });
       }
       for (let gy = y + 60; gy < FOOTER_LAUNCH_Y - 24; gy += grid) {
         gfx
           .moveTo(x + 18, gy)
           .lineTo(spineX - 14, gy)
-          .stroke({ color: 0x86a89b, width: 0.85, alpha: 0.28 });
+          .stroke({ color: 0x86a89b, width: 0.85, alpha: 0.26 });
         gfx
           .moveTo(spineX + 14, gy)
           .lineTo(x + width - 18, gy)
-          .stroke({ color: 0x86a89b, width: 0.85, alpha: 0.28 });
+          .stroke({ color: 0x86a89b, width: 0.85, alpha: 0.26 });
       }
     } else {
       // Storybook & Sketch inner ornamental margin border
       gfx
         .roundRect(x + 22, y + 64, width * 0.5 - 42, height - 92, 4)
-        .stroke({ color: 0xc2b59d, width: 1.1, alpha: 0.42 })
+        .stroke({ color: 0xc2b59d, width: 1.1, alpha: 0.38 })
         .roundRect(spineX + 20, y + 52, width * 0.5 - 42, height - 80, 4)
-        .stroke({ color: 0xc2b59d, width: 1.1, alpha: 0.42 });
+        .stroke({ color: 0xc2b59d, width: 1.1, alpha: 0.38 });
     }
 
     if (level.theme === 'lab') {
       gfx
         .roundRect(spineX + 26, y + 50, width * 0.5 - 48, height - 78, 4)
-        .stroke({ color: 0x768ea6, width: 1, alpha: 0.32 });
+        .stroke({ color: 0x768ea6, width: 1, alpha: 0.3 });
     }
 
     this.markingsLayer.addChild(gfx);
@@ -566,6 +564,83 @@ export class BookRenderer {
 
     container.addChild(gfx);
     this.propsLayer.addChild(container);
+  }
+
+  private createArchShadingTexture(): Texture {
+    const { x, y, width, height } = BOOK_BOUNDS;
+    const midY = y + height * 0.5;
+    const canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = 4;
+    const ctx = canvas.getContext('2d');
+
+    if (ctx) {
+      for (let px = 0; px < width; px++) {
+        const h = this.surfaceModel.computeHeight(x + px + 0.5, midY);
+        const edgeDist = Math.min(px, width - 1 - px);
+        const edgeShadow = edgeDist < 12 ? (1 - edgeDist / 12) * 0.08 : 0;
+
+        if (h < 0.72) {
+          const t = 1 - h / 0.72;
+          const alpha = Math.min(0.42, Math.pow(t, 1.65) * 0.38 + edgeShadow);
+          ctx.fillStyle = `rgba(46, 31, 20, ${alpha.toFixed(4)})`;
+        } else {
+          const highlightAlpha = Math.max(0, Math.min(0.16, (h - 0.72) * 0.22) - edgeShadow);
+          ctx.fillStyle = `rgba(255, 253, 245, ${highlightAlpha.toFixed(4)})`;
+        }
+        ctx.fillRect(px, 0, 1, 4);
+      }
+    }
+    return Texture.from(canvas);
+  }
+
+  private createPageLampTexture(): Texture {
+    const canvas = document.createElement('canvas');
+    canvas.width = 512;
+    canvas.height = 360;
+    const ctx = canvas.getContext('2d');
+    if (ctx) {
+      const g = ctx.createRadialGradient(280, 140, 16, 256, 180, 260);
+      g.addColorStop(0, 'rgba(255, 250, 224, 0.34)');
+      g.addColorStop(0.38, 'rgba(255, 232, 166, 0.16)');
+      g.addColorStop(0.74, 'rgba(255, 215, 136, 0.06)');
+      g.addColorStop(1, 'rgba(255, 215, 136, 0)');
+      ctx.fillStyle = g;
+      ctx.fillRect(0, 0, 512, 360);
+    }
+    return Texture.from(canvas);
+  }
+
+  private createFooterGlowTexture(): Texture {
+    const canvas = document.createElement('canvas');
+    canvas.width = 1024;
+    canvas.height = 96;
+    const ctx = canvas.getContext('2d');
+    if (ctx) {
+      // Silky vertical neon crimson bloom (0xb91c1c -> 0xef4444 -> 0xffe4e6 -> 0xef4444 -> 0xb91c1c)
+      const vGrad = ctx.createLinearGradient(0, 0, 0, 96);
+      vGrad.addColorStop(0, 'rgba(185, 28, 28, 0)');
+      vGrad.addColorStop(0.24, 'rgba(185, 28, 28, 0.14)');
+      vGrad.addColorStop(0.4, 'rgba(239, 68, 68, 0.42)');
+      vGrad.addColorStop(0.48, 'rgba(255, 228, 230, 0.96)');
+      vGrad.addColorStop(0.52, 'rgba(255, 228, 230, 0.96)');
+      vGrad.addColorStop(0.6, 'rgba(239, 68, 68, 0.42)');
+      vGrad.addColorStop(0.76, 'rgba(185, 28, 28, 0.14)');
+      vGrad.addColorStop(1, 'rgba(185, 28, 28, 0)');
+      ctx.fillStyle = vGrad;
+      ctx.fillRect(0, 0, 1024, 96);
+
+      // Smooth horizontal edge feathering so beam tapers cleanly at page borders
+      ctx.globalCompositeOperation = 'destination-in';
+      const hMask = ctx.createLinearGradient(0, 0, 1024, 0);
+      hMask.addColorStop(0, 'rgba(0, 0, 0, 0)');
+      hMask.addColorStop(0.03, 'rgba(0, 0, 0, 1)');
+      hMask.addColorStop(0.97, 'rgba(0, 0, 0, 1)');
+      hMask.addColorStop(1, 'rgba(0, 0, 0, 0)');
+      ctx.fillStyle = hMask;
+      ctx.fillRect(0, 0, 1024, 96);
+    }
+    return Texture.from(canvas);
   }
 
   private createPaperGrainTexture(): Texture {

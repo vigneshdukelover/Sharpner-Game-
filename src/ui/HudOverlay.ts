@@ -1,4 +1,4 @@
-import { Container, Graphics, Rectangle, Text } from 'pixi.js';
+import { Container, Graphics, Rectangle, Sprite, Text, Texture } from 'pixi.js';
 import type { FlickAimState } from '../input/FlickController';
 
 export const SPEED_BOOST_COST = 50;
@@ -9,14 +9,14 @@ const PILL_HEIGHT = 34;
 const PILL_RADIUS = 10;
 const PILL_X = 1100;
 
-const FROSTED_FILL = 0x1b1e24;
+const FROSTED_FILL = 0x181c23;
 const FROSTED_ALPHA = 0.88;
 const SUBTLE_BORDER = 0xffffff;
-const SUBTLE_BORDER_ALPHA = 0.16;
+const SUBTLE_BORDER_ALPHA = 0.18;
 
 const TEXT_SHADOW = {
   color: 0x000000,
-  alpha: 0.85,
+  alpha: 0.9,
   blur: 4,
   distance: 1.5,
   angle: Math.PI / 2,
@@ -63,10 +63,10 @@ interface BoostPill {
 
 /**
  * Layer 5 Storybook Desk HUD:
- * - Top-Left: Two-line Sharpner / Flick emblem + frosted Level/Points card
- * - Top-Center: Compact muted utility bar (Index | Prev | Next | SFX | Reset)
- * - Top-Right: 4 vertical frosted pills (Lives, Coin, Speed Boost, Force 2X)
- * - Bottom Strip: Open-desk prompt, live status/velocity telemetry, Streak & Time Left
+ * - Top-Left: Two-line Canvas2D gradient Sharpner / Flick emblem + frosted glass Level/Points card
+ * - Top-Center: Low-profile translucent dark glass utility bar (Index | Prev | Next | SFX | Reset)
+ * - Top-Right: 4 vertical frosted glass pills (Lives, Coin, Speed Boost, Force 2X) with 3D Canvas2D icons
+ * - Bottom Strip: Open-desk prompt, crisp white live velocity/status telemetry, Streak & Time Left
  */
 export class HudOverlay {
   readonly root = new Container();
@@ -74,7 +74,9 @@ export class HudOverlay {
   private levelText!: Text;
   private pointsText!: Text;
   private livesText!: Text;
-  private heartGfx = new Graphics();
+  private heartSprite!: Sprite;
+  private heartFilledTex!: Texture;
+  private heartEmptyTex!: Texture;
   private coinsText!: Text;
 
   private speedPill!: BoostPill;
@@ -100,7 +102,7 @@ export class HudOverlay {
     this.coinsText.text = `Coin: ${snap.coins.toLocaleString()}`;
     this.streakText.text = `Streak: ${snap.streak ?? 0}`;
 
-    this.drawHeart(this.heartGfx, 1236, 31, snap.lives > 0);
+    this.heartSprite.texture = snap.lives > 0 ? this.heartFilledTex : this.heartEmptyTex;
 
     this.styleBoostPill(
       this.speedPill,
@@ -123,7 +125,7 @@ export class HudOverlay {
     const mins = Math.floor(totalSec / 60);
     const secs = String(totalSec % 60).padStart(2, '0');
     this.timerText.text = `Time Left: ${mins}:${secs}`;
-    this.timerText.style.fill = totalSec <= 10 ? 0xff5a47 : 0xf8fafc;
+    this.timerText.style.fill = totalSec <= 10 ? 0xff5a47 : 0xffffff;
   }
 
   updateTelemetry(
@@ -152,43 +154,32 @@ export class HudOverlay {
     }
     if (aim.isAiming && aim.power > 0.02) {
       this.telemetryText.text = `(Ready for Release)   Velocity: ${aim.velocityMps}m/s`;
-      this.telemetryText.style.fill = 0xf8fafc;
+      this.telemetryText.style.fill = 0xffffff;
       return;
     }
     this.telemetryText.text = '(Drag sharpener or pull back to flick)';
-    this.telemetryText.style.fill = 0xd1d5db;
+    this.telemetryText.style.fill = 0xf1f5f9;
   }
 
   private buildTopLeft(): void {
-    const emblemTop = new Text({
-      text: 'Sharpner',
-      style: {
-        fontFamily: '"Trebuchet MS", "Segoe UI", sans-serif',
-        fontSize: 21,
-        fontWeight: '900',
-        fill: 0xf7ca36,
-        stroke: { color: 0x10141c, width: 4.5, join: 'round' },
-        dropShadow: TEXT_SHADOW,
-      },
-    });
-    emblemTop.position.set(24, 10);
-
-    const emblemBottom = new Text({
-      text: 'Flick',
-      style: {
-        fontFamily: '"Trebuchet MS", "Segoe UI", sans-serif',
-        fontSize: 21,
-        fontWeight: '900',
-        fill: 0x63b3ed,
-        stroke: { color: 0x10141c, width: 4.5, join: 'round' },
-        dropShadow: TEXT_SHADOW,
-      },
-    });
-    emblemBottom.anchor.set(0.5, 0);
-    emblemBottom.position.set(70, 32);
+    const emblemSprite = new Sprite(this.createBrandEmblemTexture());
+    emblemSprite.scale.set(0.5);
+    emblemSprite.position.set(18, 6);
 
     const card = new Graphics();
-    this.drawFrostedRect(card, 130, 14, 196, 46, 10, FROSTED_FILL, FROSTED_ALPHA, SUBTLE_BORDER, SUBTLE_BORDER_ALPHA, 1.2);
+    this.drawFrostedRect(
+      card,
+      130,
+      14,
+      196,
+      46,
+      10,
+      FROSTED_FILL,
+      FROSTED_ALPHA,
+      SUBTLE_BORDER,
+      SUBTLE_BORDER_ALPHA,
+      1.2
+    );
 
     this.levelText = new Text({
       text: 'Level 1 / 8',
@@ -207,12 +198,12 @@ export class HudOverlay {
         fontFamily: '"Trebuchet MS", "Segoe UI", sans-serif',
         fontSize: 14.5,
         fontWeight: '800',
-        fill: 0xf8fafc,
+        fill: 0xffffff,
       },
     });
     this.pointsText.position.set(144, 36);
 
-    this.root.addChild(emblemTop, emblemBottom, card, this.levelText, this.pointsText);
+    this.root.addChild(emblemSprite, card, this.levelText, this.pointsText);
   }
 
   private buildTopCenterUtilityBar(): void {
@@ -223,7 +214,7 @@ export class HudOverlay {
     const barH = 30;
 
     const barBg = new Graphics();
-    this.drawFrostedRect(barBg, barX, barY, barW, barH, 8, FROSTED_FILL, 0.78, SUBTLE_BORDER, 0.14, 1);
+    this.drawFrostedRect(barBg, barX, barY, barW, barH, 8, FROSTED_FILL, 0.72, SUBTLE_BORDER, 0.14, 1);
 
     const specs: Array<{ text: string; width: number; onClick: () => void; isMute?: boolean }> = [
       { text: 'Index', width: 72, onClick: () => this.actions.onOpenIndex() },
@@ -256,9 +247,24 @@ export class HudOverlay {
   }
 
   private buildTopRightStack(): void {
-    // Row 1 (y=14): Lives: X + vector red heart
+    this.heartFilledTex = this.createHeartTexture(true);
+    this.heartEmptyTex = this.createHeartTexture(false);
+
+    // Row 1 (y=14): Lives: X + glossy 3D red heart
     const livesPillBg = new Graphics();
-    this.drawFrostedRect(livesPillBg, PILL_X, 14, PILL_WIDTH, PILL_HEIGHT, PILL_RADIUS, FROSTED_FILL, FROSTED_ALPHA, SUBTLE_BORDER, SUBTLE_BORDER_ALPHA, 1.2);
+    this.drawFrostedRect(
+      livesPillBg,
+      PILL_X,
+      14,
+      PILL_WIDTH,
+      PILL_HEIGHT,
+      PILL_RADIUS,
+      FROSTED_FILL,
+      FROSTED_ALPHA,
+      SUBTLE_BORDER,
+      SUBTLE_BORDER_ALPHA,
+      1.2
+    );
 
     this.livesText = new Text({
       text: 'Lives: 3',
@@ -266,16 +272,37 @@ export class HudOverlay {
         fontFamily: '"Trebuchet MS", "Segoe UI", sans-serif',
         fontSize: 13.5,
         fontWeight: '700',
-        fill: 0xf8fafc,
+        fill: 0xffffff,
       },
     });
     this.livesText.anchor.set(1, 0.5);
     this.livesText.position.set(1217, 31);
 
-    // Row 2 (y=54): Coin: X + vector gold coin
+    this.heartSprite = new Sprite(this.heartFilledTex);
+    this.heartSprite.anchor.set(0.5);
+    this.heartSprite.scale.set(0.5);
+    this.heartSprite.position.set(1236, 31);
+
+    // Row 2 (y=54): Coin: X + glossy 3D gold coin
     const coinPillBg = new Graphics();
-    this.drawFrostedRect(coinPillBg, PILL_X, 54, PILL_WIDTH, PILL_HEIGHT, PILL_RADIUS, FROSTED_FILL, FROSTED_ALPHA, SUBTLE_BORDER, SUBTLE_BORDER_ALPHA, 1.2);
-    this.drawCoin(coinPillBg, 1236, 71);
+    this.drawFrostedRect(
+      coinPillBg,
+      PILL_X,
+      54,
+      PILL_WIDTH,
+      PILL_HEIGHT,
+      PILL_RADIUS,
+      FROSTED_FILL,
+      FROSTED_ALPHA,
+      SUBTLE_BORDER,
+      SUBTLE_BORDER_ALPHA,
+      1.2
+    );
+
+    const coinSprite = new Sprite(this.createCoinTexture());
+    coinSprite.anchor.set(0.5);
+    coinSprite.scale.set(0.5);
+    coinSprite.position.set(1236, 71);
 
     this.coinsText = new Text({
       text: 'Coin: 0',
@@ -283,13 +310,13 @@ export class HudOverlay {
         fontFamily: '"Trebuchet MS", "Segoe UI", sans-serif',
         fontSize: 13.5,
         fontWeight: '700',
-        fill: 0xf8fafc,
+        fill: 0xffffff,
       },
     });
     this.coinsText.anchor.set(1, 0.5);
     this.coinsText.position.set(1217, 71);
 
-    // Row 3 (y=94): Speed Boost + vector lightning bolt
+    // Row 3 (y=94): Speed Boost + glossy 3D lightning bolt
     this.speedPill = this.createBoostPill(94, 'Speed Boost', true, () =>
       this.actions.onToggleSpeedBoost()
     );
@@ -302,8 +329,9 @@ export class HudOverlay {
     this.root.addChild(
       livesPillBg,
       this.livesText,
-      this.heartGfx,
+      this.heartSprite,
       coinPillBg,
+      coinSprite,
       this.coinsText,
       this.speedPill.container,
       this.forcePill.container
@@ -317,20 +345,22 @@ export class HudOverlay {
         fontFamily: '"Trebuchet MS", "Segoe UI", sans-serif',
         fontSize: 15.5,
         fontWeight: '700',
-        fill: 0xf5d142,
+        fill: 0xf7d046,
+        stroke: { color: 0x0c0f14, width: 2.6, join: 'round' },
         dropShadow: TEXT_SHADOW,
       },
     });
     this.promptText.anchor.set(0.5, 0.5);
-    this.promptText.position.set(640, 678);
+    this.promptText.position.set(640, 676);
 
     this.telemetryText = new Text({
       text: '',
       style: {
         fontFamily: '"Trebuchet MS", "Segoe UI", sans-serif',
         fontSize: 14.5,
-        fontWeight: '600',
-        fill: 0xf8fafc,
+        fontWeight: '700',
+        fill: 0xffffff,
+        stroke: { color: 0x0c0f14, width: 2.4, join: 'round' },
         dropShadow: TEXT_SHADOW,
       },
     });
@@ -343,12 +373,13 @@ export class HudOverlay {
         fontFamily: '"Trebuchet MS", "Segoe UI", sans-serif',
         fontSize: 14.5,
         fontWeight: '700',
-        fill: 0xf8fafc,
+        fill: 0xffffff,
+        stroke: { color: 0x0c0f14, width: 2.4, join: 'round' },
         dropShadow: TEXT_SHADOW,
       },
     });
     this.streakText.anchor.set(1, 0.5);
-    this.streakText.position.set(1256, 678);
+    this.streakText.position.set(1256, 676);
 
     this.timerText = new Text({
       text: 'Time Left: 1:48',
@@ -356,7 +387,8 @@ export class HudOverlay {
         fontFamily: '"Trebuchet MS", "Segoe UI", sans-serif',
         fontSize: 14.5,
         fontWeight: '700',
-        fill: 0xf8fafc,
+        fill: 0xffffff,
+        stroke: { color: 0x0c0f14, width: 2.4, join: 'round' },
         dropShadow: TEXT_SHADOW,
       },
     });
@@ -442,16 +474,18 @@ export class HudOverlay {
         fontFamily: '"Trebuchet MS", "Segoe UI", sans-serif',
         fontSize: 13,
         fontWeight: '700',
-        fill: 0xf8fafc,
+        fill: 0xffffff,
       },
     });
 
     if (hasBolt) {
       label.anchor.set(1, 0.5);
       label.position.set(121, PILL_HEIGHT * 0.5);
-      const bolt = new Graphics();
-      this.drawLightningBolt(bolt, 137, PILL_HEIGHT * 0.5);
-      container.addChild(bg, label, bolt);
+      const boltSprite = new Sprite(this.createLightningTexture());
+      boltSprite.anchor.set(0.5);
+      boltSprite.scale.set(0.5);
+      boltSprite.position.set(137, PILL_HEIGHT * 0.5);
+      container.addChild(bg, label, boltSprite);
     } else {
       label.anchor.set(0.5, 0.5);
       label.position.set(PILL_WIDTH * 0.5, PILL_HEIGHT * 0.5);
@@ -491,7 +525,7 @@ export class HudOverlay {
     const fillColor = active ? 0x1b4332 : FROSTED_FILL;
     const fillAlpha = active ? 0.94 : affordable ? FROSTED_ALPHA : 0.78;
     const strokeColor = active ? 0x4ade80 : affordable ? 0xfacc15 : SUBTLE_BORDER;
-    const strokeAlpha = active ? 0.95 : affordable ? 0.35 : 0.12;
+    const strokeAlpha = active ? 0.95 : affordable ? 0.35 : 0.14;
     const strokeWidth = active ? 2 : 1.2;
 
     pill.bg.clear();
@@ -509,7 +543,7 @@ export class HudOverlay {
       strokeWidth
     );
 
-    pill.label.style.fill = active ? 0xecfdf5 : affordable ? 0xf8fafc : 0x94a3b8;
+    pill.label.style.fill = active ? 0xecfdf5 : affordable ? 0xffffff : 0x94a3b8;
   }
 
   private drawFrostedRect(
@@ -525,67 +559,237 @@ export class HudOverlay {
     strokeAlpha: number,
     strokeWidth: number
   ): void {
-    g.roundRect(x, y, w, h, r)
+    g.roundRect(x, y + 2, w, h, r)
+      .fill({ color: 0x090b10, alpha: 0.3 })
+      .roundRect(x, y, w, h, r)
       .fill({ color: fillColor, alpha: fillAlpha })
+      .roundRect(x + 1, y + 1, w - 2, h * 0.45, Math.max(2, r - 1))
+      .fill({ color: 0xffffff, alpha: 0.045 })
       .roundRect(x, y, w, h, r)
       .stroke({ color: strokeColor, alpha: strokeAlpha, width: strokeWidth })
       .moveTo(x + r, y + 1.2)
       .lineTo(x + w - r, y + 1.2)
-      .stroke({ color: 0xffffff, alpha: 0.08, width: 1 });
+      .stroke({ color: 0xffffff, alpha: 0.15, width: 1 });
   }
 
-  private drawHeart(g: Graphics, cx: number, cy: number, filled: boolean): void {
-    g.clear();
-    const traceHeart = () => {
-      g.moveTo(cx, cy + 8)
-        .bezierCurveTo(cx - 11, cy + 1, cx - 11, cy - 8, cx - 5, cy - 8)
-        .bezierCurveTo(cx - 1.5, cy - 8, cx, cy - 5, cx, cy - 4)
-        .bezierCurveTo(cx, cy - 5, cx + 1.5, cy - 8, cx + 5, cy - 8)
-        .bezierCurveTo(cx + 11, cy - 8, cx + 11, cy + 1, cx, cy + 8)
-        .closePath();
+  private createBrandEmblemTexture(): Texture {
+    const w = 220;
+    const h = 114;
+    const canvas = document.createElement('canvas');
+    canvas.width = w;
+    canvas.height = h;
+    const ctx = canvas.getContext('2d')!;
+
+    ctx.textBaseline = 'top';
+    ctx.textAlign = 'center';
+    ctx.lineJoin = 'round';
+    ctx.lineCap = 'round';
+
+    const drawPlayfulWord = (
+      word: string,
+      x: number,
+      y: number,
+      font: string,
+      topColor: string,
+      midColor: string,
+      botColor: string
+    ) => {
+      ctx.save();
+      ctx.font = font;
+      ctx.shadowColor = 'rgba(0, 0, 0, 0.72)';
+      ctx.shadowBlur = 7;
+      ctx.shadowOffsetX = 0;
+      ctx.shadowOffsetY = 3;
+
+      ctx.lineWidth = 9;
+      ctx.strokeStyle = '#11161f';
+      ctx.strokeText(word, x, y);
+
+      ctx.shadowColor = 'transparent';
+      const grad = ctx.createLinearGradient(0, y, 0, y + 40);
+      grad.addColorStop(0, topColor);
+      grad.addColorStop(0.55, midColor);
+      grad.addColorStop(1, botColor);
+      ctx.fillStyle = grad;
+      ctx.fillText(word, x, y);
+
+      // Subtle glossy upper catchlight
+      ctx.globalCompositeOperation = 'source-atop';
+      const sheen = ctx.createLinearGradient(0, y, 0, y + 18);
+      sheen.addColorStop(0, 'rgba(255, 255, 255, 0.45)');
+      sheen.addColorStop(1, 'rgba(255, 255, 255, 0)');
+      ctx.fillStyle = sheen;
+      ctx.fillRect(0, y, w, 18);
+      ctx.restore();
     };
 
+    const wordFont = '900 42px "Trebuchet MS", "Segoe UI", sans-serif';
+    drawPlayfulWord('Sharpner', w * 0.5, 8, wordFont, '#ffe675', '#ffd147', '#f59e0b');
+    drawPlayfulWord('Flick', w * 0.5, 52, wordFont, '#a6e1ff', '#6ec6ff', '#2596be');
+
+    return Texture.from(canvas);
+  }
+
+  private createHeartTexture(filled: boolean): Texture {
+    const size = 48;
+    const canvas = document.createElement('canvas');
+    canvas.width = size;
+    canvas.height = size;
+    const ctx = canvas.getContext('2d')!;
+    const cx = 24;
+    const cy = 24;
+
+    const traceHeart = () => {
+      ctx.beginPath();
+      ctx.moveTo(cx, cy + 16);
+      ctx.bezierCurveTo(cx - 22, cy + 2, cx - 22, cy - 16, cx - 10, cy - 16);
+      ctx.bezierCurveTo(cx - 3, cy - 16, cx, cy - 10, cx, cy - 8);
+      ctx.bezierCurveTo(cx, cy - 10, cx + 3, cy - 16, cx + 10, cy - 16);
+      ctx.bezierCurveTo(cx + 22, cy - 16, cx + 22, cy + 2, cx, cy + 16);
+      ctx.closePath();
+    };
+
+    ctx.save();
+    ctx.shadowColor = 'rgba(0, 0, 0, 0.55)';
+    ctx.shadowBlur = 4;
+    ctx.shadowOffsetY = 2;
+    traceHeart();
     if (filled) {
-      traceHeart();
-      g.fill({ color: 0xef4444 });
-      traceHeart();
-      g.stroke({ color: 0x991b1b, width: 1.2 });
-      g.circle(cx - 4, cy - 4, 1.8).fill({ color: 0xfca5a5, alpha: 0.85 });
+      const grad = ctx.createRadialGradient(cx - 6, cy - 8, 2, cx, cy, 20);
+      grad.addColorStop(0, '#ff8585');
+      grad.addColorStop(0.45, '#ef4444');
+      grad.addColorStop(1, '#991b1b');
+      ctx.fillStyle = grad;
+      ctx.fill();
+      ctx.shadowColor = 'transparent';
+      ctx.lineWidth = 2.2;
+      ctx.strokeStyle = '#7f1d1d';
+      ctx.stroke();
+
+      // Glossy specular bubble on upper-left lobe
+      ctx.beginPath();
+      ctx.ellipse(cx - 8, cy - 8, 4.2, 2.4, -0.55, 0, Math.PI * 2);
+      ctx.fillStyle = 'rgba(255, 235, 235, 0.85)';
+      ctx.fill();
     } else {
-      traceHeart();
-      g.fill({ color: 0x374151, alpha: 0.45 });
-      traceHeart();
-      g.stroke({ color: 0x6b7280, width: 1.2 });
+      const grad = ctx.createLinearGradient(0, cy - 16, 0, cy + 16);
+      grad.addColorStop(0, 'rgba(75, 85, 99, 0.55)');
+      grad.addColorStop(1, 'rgba(31, 41, 55, 0.65)');
+      ctx.fillStyle = grad;
+      ctx.fill();
+      ctx.shadowColor = 'transparent';
+      ctx.lineWidth = 2.2;
+      ctx.strokeStyle = '#6b7280';
+      ctx.stroke();
     }
+    ctx.restore();
+
+    return Texture.from(canvas);
   }
 
-  private drawCoin(g: Graphics, cx: number, cy: number): void {
-    g.circle(cx, cy, 9.5)
-      .fill({ color: 0xf59e0b })
-      .circle(cx, cy, 9.5)
-      .stroke({ color: 0x92400e, width: 1.3 })
-      .circle(cx, cy, 6.5)
-      .stroke({ color: 0xfde68a, width: 1, alpha: 0.85 })
-      .moveTo(cx, cy - 3.6)
-      .lineTo(cx + 2.4, cy)
-      .lineTo(cx, cy + 3.6)
-      .lineTo(cx - 2.4, cy)
-      .closePath()
-      .fill({ color: 0xfef3c7, alpha: 0.9 });
+  private createCoinTexture(): Texture {
+    const size = 48;
+    const canvas = document.createElement('canvas');
+    canvas.width = size;
+    canvas.height = size;
+    const ctx = canvas.getContext('2d')!;
+    const cx = 24;
+    const cy = 24;
+
+    ctx.save();
+    ctx.shadowColor = 'rgba(0, 0, 0, 0.55)';
+    ctx.shadowBlur = 4;
+    ctx.shadowOffsetY = 2;
+
+    const rimGrad = ctx.createRadialGradient(cx - 5, cy - 6, 3, cx, cy, 19);
+    rimGrad.addColorStop(0, '#fef08a');
+    rimGrad.addColorStop(0.5, '#fbbf24');
+    rimGrad.addColorStop(0.88, '#d97706');
+    rimGrad.addColorStop(1, '#92400e');
+
+    ctx.beginPath();
+    ctx.arc(cx, cy, 18.5, 0, Math.PI * 2);
+    ctx.fillStyle = rimGrad;
+    ctx.fill();
+
+    ctx.shadowColor = 'transparent';
+    ctx.lineWidth = 2.2;
+    ctx.strokeStyle = '#78350f';
+    ctx.stroke();
+
+    // Inner embossed face
+    ctx.beginPath();
+    ctx.arc(cx, cy, 13, 0, Math.PI * 2);
+    ctx.lineWidth = 1.8;
+    ctx.strokeStyle = 'rgba(254, 243, 199, 0.85)';
+    ctx.stroke();
+
+    // Center diamond star
+    ctx.beginPath();
+    ctx.moveTo(cx, cy - 7.5);
+    ctx.lineTo(cx + 5, cy);
+    ctx.lineTo(cx, cy + 7.5);
+    ctx.lineTo(cx - 5, cy);
+    ctx.closePath();
+    ctx.fillStyle = '#fef3c7';
+    ctx.fill();
+
+    // Glossy top arc glint
+    ctx.beginPath();
+    ctx.ellipse(cx - 5, cy - 9, 6, 2.5, -0.45, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.55)';
+    ctx.fill();
+    ctx.restore();
+
+    return Texture.from(canvas);
   }
 
-  private drawLightningBolt(g: Graphics, cx: number, cy: number): void {
-    const pts = [
-      cx + 1, cy - 9,
-      cx - 6, cy + 1,
-      cx - 0.5, cy + 1,
-      cx - 2, cy + 9,
-      cx + 6, cy - 1,
-      cx + 0.5, cy - 1,
-    ];
-    g.poly(pts)
-      .fill({ color: 0xfacc15 })
-      .poly(pts)
-      .stroke({ color: 0x92400e, width: 1.1 });
+  private createLightningTexture(): Texture {
+    const size = 48;
+    const canvas = document.createElement('canvas');
+    canvas.width = size;
+    canvas.height = size;
+    const ctx = canvas.getContext('2d')!;
+    const cx = 24;
+    const cy = 24;
+
+    ctx.save();
+    ctx.shadowColor = 'rgba(0, 0, 0, 0.6)';
+    ctx.shadowBlur = 4;
+    ctx.shadowOffsetY = 2;
+
+    ctx.beginPath();
+    ctx.moveTo(cx + 3, cy - 18);
+    ctx.lineTo(cx - 12, cy + 2);
+    ctx.lineTo(cx - 1, cy + 2);
+    ctx.lineTo(cx - 4, cy + 18);
+    ctx.lineTo(cx + 12, cy - 2);
+    ctx.lineTo(cx + 1, cy - 2);
+    ctx.closePath();
+
+    const grad = ctx.createLinearGradient(cx - 8, cy - 18, cx + 8, cy + 18);
+    grad.addColorStop(0, '#fef9c3');
+    grad.addColorStop(0.45, '#facc15');
+    grad.addColorStop(1, '#ca8a04');
+    ctx.fillStyle = grad;
+    ctx.fill();
+
+    ctx.shadowColor = 'transparent';
+    ctx.lineJoin = 'round';
+    ctx.lineWidth = 2.2;
+    ctx.strokeStyle = '#78350f';
+    ctx.stroke();
+
+    // Inner bright bevel
+    ctx.beginPath();
+    ctx.moveTo(cx + 1.5, cy - 13);
+    ctx.lineTo(cx - 7, cy);
+    ctx.lineTo(cx - 1, cy);
+    ctx.closePath();
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.55)';
+    ctx.fill();
+    ctx.restore();
+
+    return Texture.from(canvas);
   }
 }

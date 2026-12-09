@@ -30,7 +30,7 @@ export class TutorialHint {
   showAt(x: number, y: number): void {
     if (this.dismissed) return;
     this.root.position.set(x, y);
-    this.label.position.set(0, -46);
+    this.label.position.set(0, -48);
     this.root.visible = true;
   }
 
