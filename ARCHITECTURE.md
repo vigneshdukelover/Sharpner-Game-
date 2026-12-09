@@ -1,0 +1,261 @@
+# Sharpner Flick V2 — System Architecture
+
+## 1. System Overview & Stack
+
+**Sharpner Flick** (`package.json` name: `"sharpner-game"`, v`0.1.0`, `"type": "module"`) is a 2D/2.5D tabletop physics arcade game simulated on an open two-page storybook resting on a study desk. Players slide a beveled yellow pencil sharpener along a glowing `FOOTER AREA` launch rail, pull back with an articulated hand rig and curved Force/Angle gauge, and flick the sharpener across curved paper topology toward illustrated targets while avoiding printed text paragraphs and physical desk obstacles.
+
+### Core Technology Stack
+- **Rendering**: PixiJS `^8.8.1` (`pixi.js`) — procedural vector `Graphics`, `Container`, `Text`, and procedural LCG paper-grain `Texture` (zero external image or font files).
+- **Physics**: Matter.js `^0.20.0` (`matter-js`, `@types/matter-js@^0.19.6`) — zero-gravity rigid-body dynamics stepped at a fixed `120Hz` (`FIXED_DT_MS = 1000 / 120`) coupled to custom 3D book-arch slope gravity and anisotropic paper friction.
+- **Audio**: Native Web Audio API (`SoundEngine`) — zero-asset procedural oscillators and bandpass-filtered white noise.
+- **Language & Build**: TypeScript `^5.7.3` (`strict: true`, `ES2020`, `moduleResolution: "bundler"`) + Vite `^6.2.0` (`base: './'`, `target: 'es2020'`).
+- **Build Targets**: `web` (`dist/web`), `poki` (`dist/poki`), `crazygames` (`dist/crazygames`), and `youtube` (`dist/youtube`), switched at compile time via `__TARGET_PLATFORM__` so unused portal SDK adapters tree-shake cleanly.
+
+---
+
+## 2. Repository File Map
+
+```text
+Sharpner Game/
+├── index.html                          # Root shell hosting <div id="game-root" aria-label="Sharpner Flick Game Canvas">
+├── package.json                        # Dependencies and npm scripts (dev, test, typecheck, build*)
+├── tsconfig.json                       # Strict TS config (ES2020, ESNext, bundler, noEmit, noUncheckedIndexedAccess)
+├── vite.config.ts                      # Multi-portal build config + platformSdkPlugin(<script> head-prepend injection)
+├── ARCHITECTURE.md                     # System architecture reference (this document)
+├── MEMORY.md                           # Chronological history, locked design decisions, and invariants
+├── src/
+│   ├── main.ts                         # Bootstrap: creates PlatformBridge, awaits init(), starts GameApp
+│   ├── style.css                       # Full-bleed dark desk CSS (#2b1e16), touch-action: none, no external fonts/URLs
+│   ├── vite-env.d.ts                   # Declares compile-time global __TARGET_PLATFORM__
+│   ├── audio/
+│   │   └── SoundEngine.ts              # Zero-asset WebAudio synthesizer (10 procedural cues + dual mute gates)
+│   ├── core/
+│   │   ├── GameApp.ts                  # Main controller: Pixi init, stage graph, roundState machine, persistence, loop
+│   │   └── ViewportManager.ts          # 1280x720 uniform letterbox scaler with >= 1px WebView safety
+│   ├── input/
+│   │   └── FlickController.ts          # Dual-mode pointer controller (Footer Drag & Position vs Pull-Back Flick)
+│   ├── levels/
+│   │   ├── LandingEvaluator.ts         # Pure landing precedence & scoring/penalty/near-miss evaluator
+│   │   ├── levels.ts                   # 8 BOOK_LEVELS definitions (chapters, targets, text blocks, props, paperclips)
+│   │   └── types.ts                    # Level/target/obstacle/paper-theme TypeScript interfaces
+│   ├── physics/
+│   │   ├── BookSurfaceModel.ts         # BOOK_BOUNDS, FOOTER_LAUNCH_Y/RAIL constants, 3D book-arch height & slope math
+│   │   └── SharpenerBody.ts            # Matter.js world, 120Hz sub-stepper, flick impulse, anisotropic friction, OOB latch
+│   ├── platform/
+│   │   ├── PlatformBridge.ts           # PlatformTarget union & PlatformBridge lifecycle/ads/storage/audio contract
+│   │   ├── createPlatformBridge.ts     # Compile-time __TARGET_PLATFORM__ factory (enables tree-shaking)
+│   │   ├── WebAdapter.ts               # Base localStorage + visibilitychange pause/resume implementation
+│   │   ├── PokiAdapter.ts              # PokiSDK wrapper (gameLoadingFinished, gameplayStart/Stop, ad breaks)
+│   │   ├── CrazyGamesAdapter.ts        # CrazyGames SDK v3 wrapper (midgame/rewarded ads, cloud data + fallback)
+│   │   └── YouTubeAdapter.ts           # YouTube Playables ytgame wrapper (firstFrameReady, gameReady, sendScore, saveData)
+│   ├── render/
+│   │   ├── DeskSceneRenderer.ts        # Layer 0: charcoal-slate planks, top-right lamp dome & light cone, pencils, notepad
+│   │   ├── BookRenderer.ts             # Layers 1-2: hardcover, curved leaves, paper grain, curvature, text, FOOTER AREA, props
+│   │   ├── StoryIllustrationRenderer.ts# Layer 1: 8 vector storybook scenes + hover/proximity (> 0.45) frame feedback
+│   │   ├── SharpenerRenderer.ts        # Layer 3: 54x34 3D-beveled canary-gold sharpener, yellow dashed halo, shadow, dust
+│   │   ├── HandRenderer.ts             # Layer 4: articulated wrist/hand silhouette, trajectory dots, curved Force/Angle gauge
+│   │   └── PageTurnOverlay.ts          # Layer 4/5: 520ms cubic-eased 2.5D turning page leaf with shadow & spine curl
+│   └── ui/
+│       ├── HudOverlay.ts               # Layer 5: emblem, Level/Points card, utility bar, 4 top-right pills, bottom telemetry
+│       ├── TutorialHint.ts             # Page 1 animated pull-back sketch cue positioned at y: -46 above sharpener
+│       ├── IndexOverlay.ts             # Two-page modal Table of Contents (stars, brass clips, streak, chapter jump)
+│       └── ReportCardOverlay.ts        # End-of-book modal report card (A+/A/B+/PASS grade, stats, replay/index)
+└── tests/
+    └── v2-logic.test.ts                # 4 suites, 28 unit tests covering evaluator, geometry invariants, surface, physics
+```
+
+---
+
+## 3. Build, SDK Injection & Platform Bridge Layer
+
+### Vite Multi-Portal Pipeline (`vite.config.ts`)
+- `resolvePlatform(mode)` maps `'poki' | 'crazygames' | 'youtube'`, defaulting to `'web'`.
+- Sets `base: './'`, `define: { __TARGET_PLATFORM__: JSON.stringify(platform) }`, `outDir: "dist/" + platform`, `emptyOutDir: true`, `sourcemap: false`, `target: 'es2020'`.
+- `platformSdkPlugin(platform)` injects the required portal SDK `<script>` tag via `head-prepend` using `SDK_SCRIPTS`:
+  - `web`: `null` (no script injected)
+  - `poki`: `https://game-cdn.poki.com/scripts/v2/poki-sdk.js`
+  - `crazygames`: `https://sdk.crazygames.com/crazygames-sdk-v3.js`
+  - `youtube`: `https://www.youtube.com/game_api/v1`
+
+### Platform Bridge Architecture (`src/platform/*`)
+- **`PlatformBridge.ts`**: Exports `PlatformTarget = 'web' | 'poki' | 'crazygames' | 'youtube'`, `Unsubscribe = () => void`, and `PlatformBridge` (`readonly target`, `init()`, `firstFrameReady()`, `gameReady()`, `gameplayStart()`, `gameplayStop()`, `showInterstitial()`, `showRewarded()`, `sendScore(score)`, `saveData(key, value)`, `loadData(key)`, `isAudioEnabled()`, `onPause(cb)`, `onResume(cb)`, `onAudioChange(cb)`).
+- **`createPlatformBridge.ts`**: Switches directly on `__TARGET_PLATFORM__` so Vite/Rollup tree-shakes unused adapters per target bundle.
+- **`WebAdapter.ts`**: Base class hooking `document.visibilitychange` (`emitPause`/`emitResume`), wrapping `window.localStorage` in `try/catch` for restricted WebViews/Incognito, resolving `showRewarded()` as `true`, and managing pause/resume/audio listener sets (`audioEnabled = true`).
+- **`PokiAdapter.ts` (`extends WebAdapter`)**: Wraps `window.PokiSDK` (`init()`, `gameLoadingFinished()`, `gameplayStart()`, `gameplayStop()`, `commercialBreak()`, `rewardedBreak()`). Guards `sdkReady` and `isGameplayActive`, catches init/ad errors (ad-blocker resilience), and mutes/pauses during breaks (`emitPause()`, `emitAudioChange(false)`), restoring in `finally`.
+- **`CrazyGamesAdapter.ts` (`extends WebAdapter`)**: Wraps `window.CrazyGames?.SDK` (`init()`, `game.gameplayStart/Stop()`, `ad.requestAd('midgame' | 'rewarded', ...)` with `settled` guard, and `data.setItem/getItem` cloud storage with `localStorage` fallback).
+- **`YouTubeAdapter.ts` (`extends WebAdapter`)**: Wraps `window.ytgame` (`system.isAudioEnabled()`, `onAudioEnabledChange`, `onPause`, `onResume`; idempotent `firstFrameReady()` and `gameReady()`; `ads?.requestInterstitialAd/requestRewardedAd`; `engagement?.sendScore({ value })` clamped `>= 0`; `game.saveData/loadData` gated on `IN_PLAYABLES_ENV` with `localStorage` fallback).
+
+### Verified Portal Bundle Outputs & Invariants
+Verified post-UI-polish outputs (`npm run build:*`):
+- `dist/poki`: `769,085 B` (`751.06 KiB`) uncompressed | `229,036 B` (`223.67 KiB`) gzipped (Poki limit `< 5–8 MB`).
+- `dist/crazygames`: `769,627 B` (`751.59 KiB`) uncompressed | `229,179 B` (`223.81 KiB`) gzipped (CrazyGames limit `<= 50 MB`).
+- `dist/youtube`: `769,309 B` (`751.28 KiB`) uncompressed | `229,113 B` (`223.74 KiB`) gzipped (YouTube Playables limit `< 15 MiB`).
+- **Invariants**:
+  - All portal `index.html` files load their respective SDK `<script>` at `L4` (`head-prepend`) before `./assets/index-*.js` and `./assets/index-*.css`.
+  - All asset paths use relative `./assets/...` (`base: './'`).
+  - Zero external font/image/audio URLs (`@font-face`, `fonts.googleapis`, `url(http...)` absent from built `.js`/`.css`).
+
+---
+
+## 4. Coordinate System & Rendering Layer Stack (Layers 0–5)
+
+### Viewport & Stage Hierarchy
+- **`ViewportManager` (`src/core/ViewportManager.ts`)**: Fits a fixed `WORLD_WIDTH = 1280` × `WORLD_HEIGHT = 720` logical stage into any screen size via uniform letterboxing (`scale = Math.min(screenWidth / 1280, screenHeight / 720)`), clamping dimensions `>= 1` px (`Math.max(1, Math.floor(...))`) to guard against `0x0` WebView startup states.
+- **`GameApp` Stage Graph (`this.app.stage`)**:
+  1. `deskScene.screenBackdrop` (full-viewport screen space behind `worldRoot`)
+  2. `worldRoot` (scaled & centered to `1280x720` logical space):
+     1. `stagePlayLayer` (receives camera impact shake):
+        - `deskScene.worldProps` (**Layer 0**)
+        - `bookRenderer.root` (**Layers 1–2**)
+        - `tutorialHint.root`
+        - `sharpenerRenderer.root` (**Layer 3**)
+        - `handRenderer.root` (**Layer 4**)
+        - `pageTurnOverlay.root` (**Layer 4/5 transition**)
+     2. `stageTapCatcher` (`1280x720` invisible Pixi hit-area catching tap-to-retry / tap-to-advance)
+     3. `hudOverlay.root` (**Layer 5**)
+     4. `overlayLayer` (`floatingCallout` and `statusStampContainer` stamp)
+     5. `indexOverlay.root` (modal TOC)
+     6. `reportCardOverlay.root` (modal end-of-book report card)
+
+### Layer Breakdown
+
+1. **Layer 0 — `DeskSceneRenderer` (`src/render/DeskSceneRenderer.ts`)**:
+   - `resizeBackdrop(w, h)`: Draws charcoal-slate desk (`0x262a32`), `7` horizontal wood plank seams (`0x1c1f26`) with grain highlights (`0x313640`), an 11-ring top-right warm radial lamp glow (`lampX = w * 0.89`, `lampY = h * 0.04`, `0xfff2c7` -> `0xffd788`), cool-amber left fill, and 4-edge vignette (`0x12151b`).
+   - `worldProps`: Top-right study lamp dome (`(1145, 16)`, `rotation = -0.42`) casting a 3-layer polygon light cone (`coneOriginX = 1138, coneOriginY = 24`) + 7-step radial pool; two wooden pencils on the left (`(56, 544)` and `(76, 520)`, outside `BOOK_BOUNDS.x = 120`); and a ruled spiral notepad + tilted blue pen at `(1224, 558)` (strictly below `y = 360` so top-right HUD pills stay unobstructed).
+
+2. **Layers 1–2 — `BookRenderer` (`src/render/BookRenderer.ts`) & `StoryIllustrationRenderer` (`src/render/StoryIllustrationRenderer.ts`)**:
+   - **`BookRenderer.root` internal z-order (9 children)**: `coverLayer` → `pagesLayer` → `markingsLayer` → `textLayer` → `textHighlightGfx` → `illustrationRenderer.root` → `propsLayer` → `paperclipGfx` → `knockablesLayer`.
+   - **Hardcover & Spread**: Driven by `BOOK_BOUNDS` (`x: 120, y: 66, width: 1040, height: 588, spineX: 640, rightEdge: 1160, bottomEdge: 654`) and `surfaceModel.getSideThickness()`. Renders deep desk shadow (`0x0b0d12`), teal cloth hardcover (`0x2c6b82` / `0x1c4657`), multi-leaf curved page stacks, deterministic `256x256` LCG `paperGrainTexture` (`alpha: 0.26`), `84`-strip 3D arch curvature shading, masked right-page lamp glow (`pageLampMask`), and center stitched spine crease.
+   - **`FOOTER AREA` Launch Rail & Markings**: Multi-pass glowing crimson rail at `FOOTER_LAUNCH_Y = 596` (`0xdc2626` wash + 3 `0xef4444` glow strokes + `0xffb8b8` inner filament across `FOOTER_RAIL_MIN_X..FOOTER_RAIL_MAX_X` = `184..1096`), centered crisp white `FOOTER AREA` label (`0xfbf6ea`, `0x1a1e26` outline `width: 3`, soft shadow `0x12151c`) at `(spineX, FOOTER_LAUNCH_Y - 9)`.
+   - **Text Paragraphs & Themes**: `redrawTextBlocks` places soft parchment washes (`0xe6dcc5`, `alpha: 0.24`, no border stroke) under `14px` serif text (`wordWrap: true`). `highlightTextBlock(id)` flashes `0xef4444` fill / `0xdc2626` border on penalty. `drawThemeMarkings` renders `'ruled'`, `'lab'`, `'grid'`, `'storybook'`, and `'sketch'` backgrounds.
+   - **Props & Knockables**: Static `drawTapePatch`, `drawEraser`, `drawRuler`, bobbing brass `renderPaperclip`, and leak-free `renderKnockables` (`removeChildren().forEach(c => c.destroy({ children: true }))`) for `'pencil'` (`118x12`) and `'cube'` (`24x24`).
+   - **`StoryIllustrationRenderer`**: Clears `artLayer` with `destroy({ children: true })`, draws borderless soft watercolor backdrops + vector artwork for all 8 kinds (`cat`, `glider`, `compass`, `owl`, `atom`, `rocket`, `crown`, `trophy`) with zero idle borders or debug point labels. `updateFeedback` shows a pulsing golden (`0xe8b93a`) or emerald-green (`0x34a853`) frame only when `isHovering` or `proximity > 0.45`.
+
+3. **Layer 3 — `SharpenerRenderer` (`src/render/SharpenerRenderer.ts`)**:
+   - Child order: `trailLayer` → `haloLayer` → `shadowLayer` → `bodyContainer`.
+   - `54x34` (`VISUAL_W = 54, VISUAL_H = 34`, `BODY_RADIUS = 5.5`) 3D-beveled canary-gold sharpener (`0xf7ca36` top face, `0xd18f11` / `0xa86c08` extruded bevels, recessed conical `+X` pencil tunnel, brushed steel blade `0xd9e0e8` with specular streak, silver slotted screw) centered on the `44x28` physics body.
+   - Renders `14` rotating curved yellow dashes (`r = 38`, `0xffe14d`, `width: 2.5`) when idle/aiming on the footer, dynamic elevation/OOB drop shadows, `emitStrikeBurst` backward dust flecks, and sliding paper dust (`state.speed > 3.2`).
+
+4. **Layer 4 — `HandRenderer` (`src/render/HandRenderer.ts`) & `PageTurnOverlay` (`src/render/PageTurnOverlay.ts`)**:
+   - **`HandRenderer`**: Child order `guideGfx` → `rippleGfx` → `handShadowGfx` → `handRig` → `gaugeBadge`.
+     - Natural tapered forearm/wrist/palm silhouette (`skinBase: 0xdca583`, no boxy shirt cuff), 3 curled lower fingers, opposing thumb, and two-segment articulated index finger that curls back with `cockPower * 22` and snaps forward over `105ms` (`1 - (1 - t)^3`) on `triggerSnapFlick`.
+     - **Curved Segmented Force & Angle Gauge**: Every `.arc()` routes through `strokeArc()` (preceded by `.moveTo()`). Centered at `gaugeCx = clamp(sx, 115, 1165)`, `gaugeCy = max(158, sy - 66)` (`arcRadius = 74`, `bandWidth = 17`, spanning `-0.84*PI` to `-0.16*PI`) with 3 color zones (Green `0x4fd460` at `0..0.36`, Amber `0xf5a623` at `0.36..0.72`, Red-Orange `0xf0522b` at `0.72..1.0`), 4 radial dividers, bright green directional chevron (`0x5cf242`), and nested `112x40` dark pill (`0x1f2421`, `alpha: 0.92`, `0xd9b15f` border) showing Force tier and signed `Angle: X°` (`[-180, 180]`, matching `FlickController`).
+   - **`PageTurnOverlay`**: `520ms` cubic ease-in-out turning leaf sweeping `theta` `0 -> PI` across `BOOK_BOUNDS` with dynamic cast shadow, foreshortened trapezoid page, and spine-fold curl bar; calls `onMidpoint()` at `t >= 0.5` and `onComplete()` at `rawT >= 1`.
+
+5. **Layer 5 — UI & Modals (`src/ui/*`)**:
+   - **`HudOverlay`**:
+     - *Top-Left*: Two-line `Sharpner` (`0xf7ca36` at `(24, 10)`) / `Flick` (`0x63b3ed` at `(70, 32)`) emblem with dark outline beside a frosted card (`(130, 14)`, `196x46`, `0x1b1e24` `alpha: 0.88`) displaying `Level X / Y` and `Points: X,XXX`.
+     - *Top-Center*: Muted frosted utility bar (`(430, 14)`, `390x30`, `alpha: 0.78`) with `Index | Prev | Next | SFX On/Off | Reset` buttons (`e.stopPropagation()`).
+     - *Top-Right Vertical Stack* (`x=1100`, `156x34` pills at `y=14, 54, 94, 134`): `Lives: X` + bezier red heart; `Coin: X` + gold coin; `Speed Boost` + lightning bolt (`onToggleSpeedBoost`); `Force 2X` (`onToggleForce2x`). Active boosts render emerald fill (`0x1b4332`), `0x4ade80` border (`width: 2`), and `[ON]` suffix cleanly within `156px`.
+     - *Bottom Strip*: Borderless over dark desk (`promptText` at `(640, 678)` in `0xf5d142`, `telemetryText` at `(640, 702)`, right-aligned `Streak: X` at `(1256, 678)` above `Time Left: M:SS` at `(1256, 702)` turning `0xff5a47` vermilion at `<= 10s`).
+   - **`TutorialHint`**: Shown on Level 1 (`showAt(310, 596)`). Label `"DRAG SHARPENER OR PULL BACK & RELEASE"` sits at local `(0, -46)` above the sharpener with an `1800ms` pull-back loop; dismissed permanently on first reposition, aim `power > 0.05`, or flick.
+   - **`IndexOverlay`**: Modal two-page Table of Contents (`BOOK_BOUNDS`, scrim `0x1a120d` `alpha: 0.58`) showing `PTS | COINS | STARS/24 | STREAK` and 8 clickable chapter rows (`ACTIVE`/`REPLAY`/`OPEN`, 3 stars, brass clip icon).
+   - **`ReportCardOverlay`**: Modal `530x376` ruled `"NOTEBOOK REPORT CARD"` centered at `(640, 360)` computing `FINAL GRADE` (`A+` at `>= 0.92` stars & all clips, `A` at `>= 0.8`, `B+` at `>= 0.65`, else `PASS`), displaying summary stats with `"REPLAY FROM CH. 1"` and `"OPEN INDEX"` buttons.
+
+---
+
+## 5. Core Game Loop, State Machine & Scoring
+
+### `GameApp` State Machine (`src/core/GameApp.ts`)
+- **Constants**: `MAX_LIVES = 3`, `STARTER_COINS = 150`, `SAVE_KEY = 'sharpner_v2_progress_v1'`.
+- **States**: `roundState: 'aiming' | 'sliding' | 'won' | 'lost' | 'turning'`.
+- **Transitions**:
+  - `'aiming' -> 'sliding'`: `onFlick` deducts active boost coins (`SPEED_BOOST_COST = 50` -> `frictionScale = 0.72`; `FORCE_2X_COST = 75` -> `forceMultiplier = 2.0`), persists progress, disables `FlickController`, triggers `HandRenderer.triggerSnapFlick`, and queues `pendingFlickImpulse` (`delayMs: 48`).
+  - `'sliding' -> 'won'`: When `!state.isMoving` and `evaluateLanding` returns `'illustration'`, increments `streak`, adds `outcome.points + Math.round((timeLeftMs / 1000) * 4)` points, awards `outcome.coins`, computes stars (`3` if `livesLeft >= 3`, `2` if `2`, `1` if `1`), updates `bestStarsByLevel`, `bestStreak`, `highestLevelIndex`, calls `platform.sendScore`, increments `clearsSinceAd`, and schedules `autoAdvanceTimerMs = 980`.
+  - `'sliding' -> 'aiming' | 'lost'`: Any non-illustration stop decrements `livesLeft` and resets `streak = 0`. A `'text'` hit deducts `TEXT_PENALTY_POINTS = 150` (clamped `>= 0`) and highlights the text block. If `livesLeft > 0`, returns sharpener to `(lastLaunchX, FOOTER_LAUNCH_Y)` in `'aiming'`; if `0`, enters `'lost'`.
+  - `'aiming' | 'sliding' -> 'lost'`: `timeLeftMs <= 0` resets `streak = 0`, calls `refreshHud()`, shows `"TIME'S UP!"`, and enters `'lost'`.
+  - `'won' -> 'turning' -> 'aiming' | 'won'`: `advanceToNextPage()` -> `runAdvanceFlow()` triggers `platform.showInterstitial()` every `3` clears (`clearsSinceAd >= 3`). On final Level 8 (`levelIndex >= 7`), sets `reportCardWasOpen = true` and opens `ReportCardOverlay`; otherwise plays `PageTurnOverlay.play` (`loadLevel` at midpoint, `'aiming'` on complete).
+  - Closing overlays via `closeOverlaysAndResumeAim()` calls `resetCurrentAttempt()` if `reportCardWasOpen` was true, preventing Level-8 soft-locks.
+
+### Collectibles, Persistence & Controls
+- **Brass Paperclip Bonus**: Touching a level's paperclip (`clipDist <= 26`, not OOB) immediately pushes `level.id` into `progress.collectedClips`, grants `+25` coins, persists, and guards against repeat farming across `R` resets.
+- **Persistence (`SavedProgress`)**: Stored as JSON under `SAVE_KEY = 'sharpner_v2_progress_v1'` (`highestLevelIndex`, `bestStarsByLevel`, `collectedClips`, `bestStreak`, `totalPoints`, `coins`).
+- **Inputs**:
+  - Canvas pointer (`FlickController` + `stageTapCatcher` for tap-to-retry on `'lost'` or tap-to-advance on `'won'`).
+  - Keyboard: `R` resets attempt, `Space` retries when `'lost'`, `I` / `Escape` toggles `IndexOverlay` (ignored while `'turning'`).
+
+---
+
+## 6. Physics, Surface Model & Input Math
+
+### `BookSurfaceModel` (`src/physics/BookSurfaceModel.ts`)
+- **Geometry Constants**: `BOOK_BOUNDS = { x: 120, y: 66, width: 1040, height: 588, spineX: 640, rightEdge: 1160, bottomEdge: 654 }`, `FOOTER_LAUNCH_Y = 596`, `FOOTER_RAIL_MARGIN_X = 64`, `FOOTER_RAIL_MIN_X = 184`, `FOOTER_RAIL_MAX_X = 1096`.
+- **Page Thickness & Height**: `pageProgress` is clamped to `[0.05, 0.95]`. `getSideThickness()` computes `left = 0.25 + 0.75 * p`, `right = 0.25 + 0.75 * (1 - p)`. `computeHeight(x, y)` models gutter rise and outer droop via `archProfile = max(0, (1 - exp(-u * 6.2)) - 0.16 * u^2.2)` scaled by `(0.45 + 0.85 * stackWeight) * (1 - 0.05 * ny^2)`.
+- **Surface Sampling**: `sampleSurface(x, y)` uses finite difference (`eps = 2`, scaled by `115`) for `slopeX` and `slopeY`, detects `inSpineValley = |x - 640| < 18`, and returns `friction = 0.032 + spineDrag` (`0.012 * (1 - dist / 18)` inside valley).
+
+### `SharpenerPhysicsWorld` (`src/physics/SharpenerBody.ts`)
+- **Simulation**: `SHARPENER_SIZE = { width: 44, height: 28 }`, Matter.js `gravity: 0`, `positionIterations: 12`, `velocityIterations: 10` (prevents `Force 2X` `2.0x` tunneling through 22px rulers), `FIXED_DT_MS = 1000 / 120`, `MAX_FRAME_DT_MS = 50`.
+- **Forces & Friction**: `SLOPE_GRAVITY_STRENGTH = 0.00058`, `COULOMB_PAPER_DECEL = 0.0115`, `STOP_SPEED_THRESHOLD = 0.055`, `STOP_ANGULAR_THRESHOLD = 0.003`.
+  - Flick impulse: `clampedPower = clamp(power, 0.05, 1)`, `shapedPower = 0.34 * p + 0.66 * p^1.2`, `maxImpulse = 0.45`, `impulseMag = shapedPower * 0.45 * forceMult`, applied off-center at `leverArm = clamp(spinBias, -1, 1) * 10`.
+  - Anisotropic paper drag: `1 + 0.18 * (|vSide| / speed)` combined with viscous damping (`1 - 0.0045 * patchMult * activeFrictionScale`) and angular damping (`1 - 0.028 * patchMult`).
+- **OOB Fall Latch**: Entering `sample.outOfBounds` latches `outOfBoundsFlag = true`, `isMovingFlag = true`, and `lastSurface.outOfBounds = true`, advancing `fallProgress` over `420ms` (`vy = vy * 0.96 + 0.14`) until `fallProgress >= 1` stops the body (prevents top-edge overshoots from re-entering play).
+
+### `FlickController` (`src/input/FlickController.ts`)
+- **Thresholds**: `MIN_DRAG_PX = 14`, `MAX_DRAG_PX = 175`, `MIN_FIRE_POWER = 0.07`, `SHARPENER_GRAB_RADIUS = 44`, `MODE_DECIDE_PX = 14`.
+- **Dual-Mode Disambiguation**: Touching within `44px` of the sharpener while within `18px` of `FOOTER_LAUNCH_Y` enters `'pending'`. Moving `>= 14px` while both anchor and current Y stay within `FOOTER_LAUNCH_Y ± 22` and `|dx| > |dy| * 1.35` commits `'reposition'` (clamped to `[184, 1096]`); otherwise transitions to `'aim'`.
+- **Aim Math**:
+  - `angle = Math.atan2(anchorWorld.y - current.y, anchorWorld.x - current.x)`
+  - `angleDeg` normalized to `[-180, 180]`
+  - `power = Math.pow(clamp((dist - 14) / (175 - 14), 0, 1), 1.12)`
+  - `forceTier`: `'High Force'` (`> 0.72`), `'Med Force'` (`> 0.36`), else `'Low Force'`
+  - `velocityMps = Math.round(power * 52 * forceMultiplier)`
+  - `spinBias`: `0` if `anchorDist > 60`; otherwise `clamp((toAnchorX * sin(angle) - toAnchorY * cos(angle)) / 180, -0.45, 0.45)`
+
+### `LandingEvaluator` (`src/levels/LandingEvaluator.ts`)
+- **Evaluation Precedence**: `out_of_bounds` > `illustration` (`ILLUSTRATION_FORGIVENESS_PX = 6`, bullseye within `0.22 * min(width, height)` awarding `Math.round(points * 1.5)`) > `text` (`TEXT_INSET_PX = 2`, `TEXT_PENALTY_POINTS = 150`) > `blank` (`NEAR_MISS_THRESHOLD_PX = 34` via `distanceToIllustrationEdge`).
+
+---
+
+## 7. Procedural Audio (`src/audio/SoundEngine.ts`)
+
+`SoundEngine` synthesizes all sound effects at runtime using Web Audio API oscillators and a cached 1-second white-noise `AudioBuffer` (`buildNoiseBuffer`), gated by `canPlay()` (requires `!isMuted()` — checking both `platformAudioEnabled` and `userMuted` — plus `'running'` `AudioContext` state after `unlock()`).
+
+| Method | Synthesis Profile | Trigger |
+| :--- | :--- | :--- |
+| `playFlickSnap(power)` | Triangle `220 + 140 * power -> 68 Hz` + `1900 Hz` bandpass noise (`Q = 1.1`) | Finger snap launch |
+| `playCollision(kind, impactSpeed)` | `'eraser'`: sine `160 -> 92 Hz`; `'ruler' \| 'pencil'`: triangle `520 -> 185 Hz`; `'cube'`: sine `740 -> 340 Hz` | Matter.js impact |
+| `playPaperclipPickup()` | Sine `1180 -> 1580 Hz` | Collecting brass paperclip |
+| `playStamp(win)` | Sine thud (`170/125 -> 52 Hz`) + C5/E5/G5 `[523.25, 659.25, 783.99]` triangle arpeggio on win | Level win / out-of-lives / time-up |
+| `playNearMiss()` | `0.16s` bandpass noise at `1300 Hz` | Blank stop within `34px` of target |
+| `playPageTurn()` | `0.26s` bandpass noise at `950 Hz` | Page-turn transition |
+| `playTextPenalty()` | Sawtooth `155 -> 78 Hz` | Landing on a `TextBlockSpec` |
+| `playBoostActivate()` | Triangle `587.33 -> 880 Hz` | Toggling `Speed Boost` or `Force 2X` |
+| `playCoinClink()` | Sine `1320 -> 1760 Hz` | Earning win coins |
+| `playTimerTick()` | `0.035s` sine at `920 Hz` | Countdown tick when `1..10s` left |
+
+---
+
+## 8. Level Data Architecture (`BOOK_LEVELS`)
+
+Defined in `src/levels/levels.ts` using types from `src/levels/types.ts`. All levels start on `FOOTER_LAUNCH_Y` (`y = 596`) and enforce zero AABB overlap between text blocks and illustrations and zero SAT oriented-box overlap between rulers/erasers and text blocks (with tighter obstacle-to-text clearances on Level 5 `~14px` and Level 8 `~5.3px`).
+
+| Ch | Title (`subjectTitle`) | Theme | `pageProgress` | Illustration (`kind`) | Points / Coins | `parTimeSeconds` | Obstacles & Hazards | Paperclip |
+| :---: | :--- | :--- | :---: | :--- | :---: | :---: | :--- | :--- |
+| **1** | `CH. 1  \|  SUNNY MEADOW` | `storybook` | `0.14` | `cat` | `600` / `35` | `108` | 0 obstacles; 3 text blocks | — |
+| **2** | `CH. 2  \|  PAPER GLIDER` | `storybook` | `0.24` | `glider` | `750` / `40` | `105` | 2 erasers; 3 text blocks | `(655, 280)` |
+| **3** | `CH. 3  \|  TRUE NORTH` | `grid` | `0.34` | `compass` | `900` / `45` | `100` | 1 eraser, 2 rulers; 2 text blocks | `(560, 315)` |
+| **4** | `CH. 4  \|  STICKY TAPE TRAP` | `storybook` | `0.48` | `owl` | `1000` / `50` | `98` | 2 erasers, 1 tape (`3.0x`); 3 text blocks | `(640, 355)` |
+| **5** | `CH. 5  \|  ATOMIC LAB` | `lab` | `0.56` | `atom` | `1150` / `55` | `95` | 2 rulers, 4 knockables (1 pencil, 3 cubes); 3 text blocks | `(770, 355)` |
+| **6** | `CH. 6  \|  DOUBLE RICOCHET` | `sketch` | `0.68` | `rocket` | `1250` / `60` | `95` | 2 erasers, 1 ruler, 1 cube; 2 text blocks | `(645, 175)` |
+| **7** | `CH. 7  \|  LATE-BOOK SLOPE` | `grid` | `0.80` | `crown` | `1400` / `70` | `90` | 2 erasers, 2 rulers, 1 tape (`2.4x`), 1 pencil; 2 text blocks | `(695, 290)` |
+| **8** | `CH. 8  \|  FINAL EXAM` | `lab` | `0.88` | `trophy` | `1600` / `100` | `90` | 2 erasers, 2 rulers, 1 tape (`2.8x`), 3 knockables (1 pencil, 2 cubes); 3 text blocks | `(495, 250)` |
+
+---
+
+## 9. Testing & Verification
+
+### Automated Unit Suite (`tests/v2-logic.test.ts`)
+Executed via `npm test` (`node --experimental-strip-types --test tests/v2-logic.test.ts`), using `node:module` `registerHooks` to resolve extensionless TypeScript imports and wrap `matter-js`:
+- **Total**: **4 suites, 28 tests** (all 28 passing):
+  1. **Suite 1 (9 tests)**: `BOOK_LEVELS.length === 8` plus per-level `isInsideIllustration`, `isInsideTextBlock`, 1.5x bullseye vs 1x outer hit, `-150` text penalty, `<= 34px` vs `35px` near-miss, far blank, and OOB precedence.
+  2. **Suite 2 (8 tests)**: Per-level geometry invariants — `startPos` on `FOOTER_LAUNCH_Y` inside rail, illustrations/text within `BOOK_BOUNDS` and `bottom <= FOOTER_LAUNCH_Y - 26`, text lines `<= 44` chars, zero AABB text/illustration overlap, and zero SAT oriented-box overlap between rulers/erasers and text blocks.
+  3. **Suite 3 (4 tests)**: `BookSurfaceModel.getSideThickness()`, `[0.05, 0.95]` clamping, opposing `slopeX` signs left vs right, `inSpineValley` (`< 18px`) + spine friction, and `outOfBounds` boundary checks.
+  4. **Suite 4 (7 tests)**: `applyFingerFlick` right-page crossing, `Force 2X` (`1.45` & `2.0`), `Speed Boost` (`0.72`), `setSharpenerPositionOnFooter` clamping, top-edge OOB latch during fall re-entry, `Force 2X` (`2.0x`) 100%-power non-tunneling vs 22px ruler, and `startPos` / footer-rail reachability across all 8 levels.
+
+### Verification Commands & Contributor Invariants
+- **Commands**: `npm test`, `npm run typecheck` (`tsc --noEmit`), `npm run build`, `npm run build:poki`, `npm run build:crazygames`, `npm run build:youtube`.
+- **Critical Invariants**:
+  - Always precede every PixiJS v8 `Graphics.arc(...)` call with `.moveTo(...)` to prevent stray connecting strokes.
+  - Destroy removed dynamic child containers (`destroy({ children: true })`) on level rebuilds (`renderKnockables`, `rebuildRows`, `setIllustrations`).
+  - Keep all assets/fonts procedural with relative `./` Vite paths and zero external URLs or fake OS/device chrome.
+  - Keep `positionIterations: 12` and `velocityIterations: 10` in `SharpenerBody.ts` so `Force 2X` never tunnels through 22px wooden rulers.

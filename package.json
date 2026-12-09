@@ -1,0 +1,25 @@
+{
+  "name": "sharpner-game",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "test": "node --experimental-strip-types --test tests/v2-logic.test.ts",
+    "typecheck": "tsc --noEmit",
+    "build": "tsc --noEmit && vite build",
+    "build:poki": "tsc --noEmit && vite build --mode poki",
+    "build:crazygames": "tsc --noEmit && vite build --mode crazygames",
+    "build:youtube": "tsc --noEmit && vite build --mode youtube",
+    "preview": "vite preview"
+  },
+  "dependencies": {
+    "matter-js": "^0.20.0",
+    "pixi.js": "^8.8.1"
+  },
+  "devDependencies": {
+    "@types/matter-js": "^0.19.6",
+    "typescript": "^5.7.3",
+    "vite": "^6.2.0"
+  }
+}
