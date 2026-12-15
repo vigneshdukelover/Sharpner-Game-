@@ -145,7 +145,7 @@ Verified post-Wave 1–2 outputs (`npm run build:*`, 11 files per portal dir):
 
 4. **Layer 4 — `HandRenderer`, `VfxBurstLayer` & `PageTurnOverlay` (`src/render/*`)**:
    - **`HandRenderer`**: Child order `guideGfx` → `rippleGfx` → `shadowRig` → `handRig` → `gaugeBadge`.
-     - Soft-edged anatomical `2x` Canvas2D right hand (`WRIST_NATURAL_ANGLE = -1.92`, zero harsh cartoon outlines) with dorsal tendon ridges, subsurface skin shading, lunula fingernails, blurred drop shadow, high-tension micro-tremor (`highTensionTremorPx`), and **3-segment articulated Index Finger (`MCP -> PIP -> DIP`)** driven by **`FlickFingerPhysics`** (`pipLag` / `dipLag` ballistic whip).
+     - Loads 3 Vite-bundled photorealistic WebP human right-hand assets (`src/assets/hand-cocked.webp`, `hand-cradle.webp`, `hand-flicked.webp`, `480x235`, `~19–20 KB` each) via `preload()` (`Assets.load`) with alpha-silhouette drop shadow (`handShadowSprite`), driven by **`FlickFingerPhysics`** (pull tension, `highTensionTremorPx`, and damped harmonic whip release).
      - **Curved Segmented Force & Angle Gauge**: Projected via `BookPerspective`, with every `.arc()` routed through `strokeArc()`.
    - **`VfxBurstLayer` (`src/render/VfxBurstLayer.ts`)**: Pooled confetti/starburst particles, golden coin arcs to HUD, expanding ink rings, and impact dust puffs.
    - **`PageTurnOverlay`**: `520ms` cubic ease-in-out turning leaf sweeping `theta` `0 -> PI` across `BOOK_BOUNDS`.

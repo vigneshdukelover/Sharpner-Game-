@@ -232,7 +232,7 @@ export class GameApp {
     );
 
     this.sound.setPlatformAudioEnabled(this.platform.isAudioEnabled());
-    await this.loadSavedProgress();
+    await Promise.all([this.loadSavedProgress(), this.handRenderer.preload()]);
 
     this.setupPhysicsCollisions();
     this.setupFlickInput();
