@@ -127,14 +127,10 @@ Executed in Wave 1–2 and verified via `1280x720` headless Chrome (`page1-idle.
 - **Git Status**: Initialized `main` branch with remote `origin` pointing to `https://github.com/vigneshdukelover/Sharpner-Game-.git` (`.gitignore` excludes `node_modules/`, `dist/`, `.vite/`, `.env*`, `*.local`, `*.log`).
 - **OS / Shell**: Windows (`powershell.exe` 5.1) — separate chained commands with `;` rather than `&&` or `||`.
 - **Save Persistence Key**: `sharpner_v2_progress_v1` (via `PlatformBridge.saveData` / `loadData`).
-- **Baseline Verification Results (Post-Pixel-Parity)**:
-  - `npm test` (`node --experimental-strip-types --test tests/v2-logic.test.ts`): **Exit 0 — 5 suites, 31 tests, 31 passed, 0 failed** (`2064.8ms`).
+- **Baseline Verification Results (Post-Mobile-Responsive)**:
+  - `npm test` (`node --experimental-strip-types --test tests/v2-logic.test.ts`): **Exit 0 — 6 suites, 35 tests, 35 passed, 0 failed**.
   - `npm run typecheck` (`tsc --noEmit`): **Exit 0**.
-  - `npm run build` (`dist/web`): **Exit 0**.
-  - `npm run build:poki` (`dist/poki`): **Exit 0 — 836,176 B raw / 246,756 B (240.97 KiB) gzipped** (`poki-sdk.js` before `./assets/...`).
-  - `npm run build:crazygames` (`dist/crazygames`): **Exit 0 — 836,718 B raw / 246,893 B (241.11 KiB) gzipped** (`crazygames-sdk-v3.js` before `./assets/...`).
-  - `npm run build:youtube` (`dist/youtube`): **Exit 0 — 836,400 B raw / 246,858 B (241.07 KiB) gzipped** (`youtube.com/game_api/v1` before `./assets/...`).
-  - External URL scan across built JS/CSS: **0** external asset/font URLs.
+  - `npm run build` (`dist/web`), `build:poki`, `build:crazygames`, `build:youtube`: **Exit 0** (~`241–246 KiB` gz, `0` external URLs).
 
 ---
 
@@ -148,5 +144,6 @@ Append an entry below whenever modifying gameplay, physics, levels, rendering, H
 | 2026-12-09 | UI parity swarm | `StoryIllustrationRenderer.ts`, `DeskSceneRenderer.ts`, `BookRenderer.ts`, `SharpenerRenderer.ts`, `HandRenderer.ts`, `HudOverlay.ts`, `TutorialHint.ts`, `GameApp.ts`, `ARCHITECTURE.md`, `MEMORY.md` | Dedicated UI Parity Rebuild: high-DPI Canvas2D painterly illustrations/props/sharpener/hand/HUD icons, smooth spine gradient & borderless prose, `handOffsetBack = 76` & `104px` Force Arc, aiming-state physics freeze (`GameApp.ts`), and doc sync (`9b0bf63` on `origin/main`) | `1280x720` headless Chrome verified (`RUNTIME_ERRORS: []`), `npm test` (28/28), `npm run typecheck` (Exit 0), `dist/*` builds (`~232 KiB` gz) |
 | 2026-12-09 | coordinator | `rules.md`, `ARCHITECTURE.md`, `MEMORY.md` | Created persistent project `rules.md` (workflow patterns, visual/code invariants, verification gate, doc & GitHub sync protocol) and synced file map/tracker (`bd99977` on `origin/main`) | `npm test` (28/28), `npm run typecheck` (Exit 0) |
 | 2026-12-09 | Pixel-parity swarm | `BookPerspective.ts`, `SharpenerBody.ts`, `types.ts`, `levels.ts`, `BookRenderer.ts`, `PageTurnOverlay.ts`, `StoryIllustrationRenderer.ts`, `SharpenerRenderer.ts`, `HandRenderer.ts`, `GameApp.ts`, `FlickController.ts`, `tests/v2-logic.test.ts`, `rules.md`, `ARCHITECTURE.md`, `MEMORY.md` | Pixel-Parity Milestone (`f8256ba` on `origin/main`): tilted 3/4 keystone book + `+20px` spine dip, vertical `32x48`/`42x62` golden sharpener (no yellow dotted halo), dense prose + multi-vignette variants + `15` borderless `BookDiagramSpec` sketches, `FlickFingerPhysics` spring-damper hand rig (`offsetBack = 62`, ergonomic wrist slant), curved crimson `FOOTER AREA` bloom, and `unprojectPoint` input mapping | `1280x720` headless Chrome verified (`RUNTIME_ERRORS: []`); `npm test` (**5 suites, 31/31**), `npm run typecheck` (Exit 0), `dist/*` builds (`240.97–241.11 KiB` gz, `0` external URLs) |
-| 2026-12-09 | coordinator | `vercel.json`, `ARCHITECTURE.md`, `MEMORY.md` | Fixed Vercel `404 NOT_FOUND` by pointing `outputDirectory` to `dist/web` (`buildCommand: npm run build`), synced docs, and pushed to `origin/main` | `npm test` (31/31), `npm run typecheck` (Exit 0), `npm run build` (Exit 0) |
+| 2026-12-09 | coordinator | `vercel.json`, `ARCHITECTURE.md`, `MEMORY.md` | Fixed Vercel `404 NOT_FOUND` by pointing `outputDirectory` to `dist/web` (`buildCommand: npm run build`), synced docs, and pushed to `origin/main` (`b402743`) | `npm test` (31/31), `npm run typecheck` (Exit 0), `npm run build` (Exit 0) |
+| 2026-12-15 | coordinator | `index.html`, `src/style.css`, `ViewportManager.ts`, `FlickController.ts`, `HudOverlay.ts`, `IndexOverlay.ts`, `ReportCardOverlay.ts`, `GameApp.ts`, `tests/v2-logic.test.ts`, `ARCHITECTURE.md`, `MEMORY.md` | Mobile Responsive Optimization: `100dvh` + `env(safe-area-inset-*)`, single-page sequential portrait camera (`385↔895` + `Target ▶`/`◀ Launch` toggle), `uiRoot` screen-space adaptive HUD & single-col `IndexOverlay` / scaled `ReportCardOverlay`, touch-ergonomic grab/drag scaling, and `visualViewport` resize | `npm test` (**6 suites, 35/35**), `npm run typecheck` (Exit 0), all 4 builds Exit 0, headless Chrome verified (`1280x720`, `844x390`, `390x844`, `768x1024`) |
 | _YYYY-MM-DD_ | _agent-or-dev_ | _file paths_ | _concise summary & why_ | _command results_ |

@@ -17,7 +17,14 @@ import { FORCE_2X_COST, HudOverlay, SPEED_BOOST_COST } from '../ui/HudOverlay';
 import { IndexOverlay } from '../ui/IndexOverlay';
 import { ReportCardOverlay } from '../ui/ReportCardOverlay';
 import { TutorialHint } from '../ui/TutorialHint';
-import { ViewportManager, WORLD_HEIGHT, WORLD_WIDTH } from './ViewportManager';
+import {
+  PORTRAIT_LEFT_PAGE_X,
+  PORTRAIT_RIGHT_PAGE_X,
+  type SafeAreaInsets,
+  ViewportManager,
+  WORLD_HEIGHT,
+  WORLD_WIDTH,
+} from './ViewportManager';
 
 const MAX_LIVES = 3;
 const STARTER_COINS = 150;
@@ -41,6 +48,7 @@ interface SavedProgress {
 export class GameApp {
   private app = new Application();
   private worldRoot = new Container();
+  private uiRoot = new Container();
   private stagePlayLayer = new Container();
   private deskScene = new DeskSceneRenderer();
   private hudOverlay!: HudOverlay;
@@ -105,6 +113,7 @@ export class GameApp {
   private statusSubText!: Text;
 
   private reportCardWasOpen = false;
+  private portraitPeekRight = false;
   private unsubscribes: Array<() => void> = [];
   private resizeObserver: ResizeObserver | null = null;
   private resizeHandler: (() => void) | null = null;
@@ -130,8 +139,7 @@ export class GameApp {
     });
 
     this.hostElement.appendChild(this.app.canvas);
-    this.app.stage.addChild(this.deskScene.screenBackdrop);
-    this.app.stage.addChild(this.worldRoot);
+    this.app.stage.addChild(this.deskScene.screenBackdrop, this.worldRoot, this.uiRoot);
 
     this.bookRenderer = new BookRenderer(this.surfaceModel);
     this.sharpenerRenderer = new SharpenerRenderer();
@@ -172,6 +180,11 @@ export class GameApp {
         if (this.roundState === 'turning' || this.isOverlayOpen()) return;
         this.resetCurrentAttempt();
       },
+      onTogglePeekPage: () => {
+        if (!this.viewport.getMetrics().isPortrait || this.roundState !== 'aiming') return;
+        this.portraitPeekRight = !this.portraitPeekRight;
+        this.hudOverlay.setPortraitPeekState(this.portraitPeekRight);
+      },
     });
 
     this.indexOverlay = new IndexOverlay(
@@ -206,11 +219,11 @@ export class GameApp {
 
     this.buildFeedbackOverlays();
     this.buildStageTapCatcher();
-    this.worldRoot.addChild(
-      this.stagePlayLayer,
+    this.worldRoot.addChild(this.stagePlayLayer, this.overlayLayer);
+    this.uiRoot.addChild(
       this.stageTapCatcher,
       this.hudOverlay.root,
-      this.overlayLayer,
+      this.statusStampContainer,
       this.indexOverlay.root,
       this.reportCardOverlay.root
     );
@@ -318,6 +331,10 @@ export class GameApp {
     this.lastTickWholeSecond = level.parTimeSeconds;
     this.roundState = 'aiming';
     this.reportCardWasOpen = false;
+    this.portraitPeekRight = false;
+    this.hudOverlay.setPortraitPeekState(false);
+    this.viewport.setPortraitFocusX(level.startPos.x);
+    this.viewport.applyToContainer(this.worldRoot);
     this.pendingFlickImpulse = null;
     this.autoAdvanceTimerMs = 0;
     this.speedBoostActive = false;
@@ -417,8 +434,12 @@ export class GameApp {
         this.tutorialHint.dismiss();
       },
       onAimChange: (aim) => {
-        if (aim.isAiming && aim.power > 0.05) {
+        if ((aim.isAiming && aim.power > 0.05) || aim.isPositioning) {
           this.tutorialHint.dismiss();
+          if (this.portraitPeekRight) {
+            this.portraitPeekRight = false;
+            this.hudOverlay.setPortraitPeekState(false);
+          }
         }
         this.hudOverlay.updateTelemetry(aim, this.roundState);
       },
@@ -525,7 +546,7 @@ export class GameApp {
     this.statusSubText.position.set(0, 14);
 
     this.statusStampContainer.addChild(this.statusStampBg, this.statusStampText, this.statusSubText);
-    this.overlayLayer.addChild(this.floatingCallout, this.statusStampContainer);
+    this.overlayLayer.addChild(this.floatingCallout);
   }
 
   private setupKeyboardShortcuts(): void {
@@ -692,6 +713,7 @@ export class GameApp {
     this.bookRenderer.renderKnockables(this.physics.getKnockables());
     this.flickController.setSharpenerPosition(state.x, state.y);
     this.handRenderer.update(this.flickController.getAimState(), state.x, state.y, dtMs);
+    this.updatePortraitCamera(state.x, dtMs);
 
     const level = this.getCurrentLevel();
     const insideIll =
@@ -903,26 +925,91 @@ export class GameApp {
     this.statusStampContainer.visible = true;
   }
 
+  private updatePortraitCamera(sharpenerX: number, dtMs: number): void {
+    const metrics = this.viewport.getMetrics();
+    if (!metrics.isPortrait) return;
+
+    const clampedSharpenerX = Math.max(
+      PORTRAIT_LEFT_PAGE_X,
+      Math.min(PORTRAIT_RIGHT_PAGE_X, sharpenerX)
+    );
+    const targetFocusX =
+      this.roundState === 'aiming' && this.portraitPeekRight
+        ? PORTRAIT_RIGHT_PAGE_X
+        : clampedSharpenerX;
+
+    const currentFocusX = this.viewport.getPortraitFocusX();
+    if (Math.abs(targetFocusX - currentFocusX) <= 0.25) return;
+
+    const alpha = 1 - Math.exp(-8.5 * (dtMs / 1000));
+    const nextFocusX = currentFocusX + (targetFocusX - currentFocusX) * alpha;
+    this.viewport.setPortraitFocusX(nextFocusX);
+    this.viewport.update(metrics.screenWidth, metrics.screenHeight, metrics.safeArea);
+    this.viewport.applyToContainer(this.worldRoot);
+  }
+
+  private readSafeAreaInsets(): SafeAreaInsets {
+    if (typeof window === 'undefined' || typeof getComputedStyle === 'undefined') {
+      return { top: 0, right: 0, bottom: 0, left: 0 };
+    }
+    const cs = getComputedStyle(document.documentElement);
+    const parsePx = (v: string) => Math.max(0, parseFloat(v) || 0);
+    return {
+      top: parsePx(cs.getPropertyValue('--sat')),
+      right: parsePx(cs.getPropertyValue('--sar')),
+      bottom: parsePx(cs.getPropertyValue('--sab')),
+      left: parsePx(cs.getPropertyValue('--sal')),
+    };
+  }
+
   private handleResize(rawWidth: number, rawHeight: number): void {
     if (rawWidth <= 0 || rawHeight <= 0) {
       return;
     }
 
-    const metrics = this.viewport.update(rawWidth, rawHeight);
+    const metrics = this.viewport.update(rawWidth, rawHeight, this.readSafeAreaInsets());
     this.app.renderer.resize(metrics.screenWidth, metrics.screenHeight);
     this.deskScene.resizeBackdrop(metrics.screenWidth, metrics.screenHeight);
     this.viewport.applyToContainer(this.worldRoot);
+
+    this.stageTapCatcher
+      .clear()
+      .rect(0, 0, metrics.screenWidth, metrics.screenHeight)
+      .fill({ color: 0x000000, alpha: 0 });
+    this.stageTapCatcher.hitArea = new Rectangle(0, 0, metrics.screenWidth, metrics.screenHeight);
+
+    this.hudOverlay.layout(metrics);
+    this.indexOverlay.layout(metrics);
+    this.reportCardOverlay.layout(metrics);
+
+    if (!metrics.isCompactMobile) {
+      this.statusStampContainer.scale.set(metrics.scale);
+      this.statusStampContainer.position.set(
+        metrics.offsetX + BOOK_BOUNDS.spineX * metrics.scale,
+        metrics.offsetY + (BOOK_BOUNDS.y + 92) * metrics.scale
+      );
+    } else {
+      const usableW = Math.max(240, metrics.screenWidth - metrics.safeArea.left - metrics.safeArea.right);
+      const stampScale = Math.min(1, (usableW - 24) / 440);
+      this.statusStampContainer.scale.set(stampScale);
+      this.statusStampContainer.position.set(
+        metrics.safeArea.left + usableW * 0.5,
+        metrics.safeArea.top + (metrics.isPortrait ? 180 : 96)
+      );
+    }
   }
 
   private bindResizeEvents(): void {
     const onResize = () => {
-      const w = this.hostElement.clientWidth || window.innerWidth;
-      const h = this.hostElement.clientHeight || window.innerHeight;
+      const vv = window.visualViewport;
+      const w = this.hostElement.clientWidth || vv?.width || window.innerWidth;
+      const h = this.hostElement.clientHeight || vv?.height || window.innerHeight;
       this.handleResize(w, h);
     };
 
     this.resizeHandler = onResize;
     window.addEventListener('resize', onResize);
+    window.visualViewport?.addEventListener('resize', onResize);
 
     if (typeof ResizeObserver !== 'undefined') {
       this.resizeObserver = new ResizeObserver(() => onResize());
@@ -957,6 +1044,7 @@ export class GameApp {
     }
     if (this.resizeHandler) {
       window.removeEventListener('resize', this.resizeHandler);
+      window.visualViewport?.removeEventListener('resize', this.resizeHandler);
       this.resizeHandler = null;
     }
     this.resizeObserver?.disconnect();

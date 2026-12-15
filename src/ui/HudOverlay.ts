@@ -1,4 +1,5 @@
 import { Container, Graphics, Rectangle, Sprite, Text, Texture } from 'pixi.js';
+import type { ViewportMetrics } from '../core/ViewportManager';
 import type { FlickAimState } from '../input/FlickController';
 
 export const SPEED_BOOST_COST = 50;
@@ -44,6 +45,7 @@ export interface HudActions {
   onNextLevel: () => void;
   onToggleMute: () => void;
   onReset: () => void;
+  onTogglePeekPage?: () => void;
 }
 
 interface UtilityButton {
@@ -71,6 +73,14 @@ interface BoostPill {
 export class HudOverlay {
   readonly root = new Container();
 
+  private topLeftGroup = new Container();
+  private utilityBarGroup = new Container();
+  private livesGroup = new Container();
+  private coinGroup = new Container();
+  private peekPill!: Container;
+  private peekBg!: Graphics;
+  private peekLabel!: Text;
+
   private levelText!: Text;
   private pointsText!: Text;
   private livesText!: Text;
@@ -89,10 +99,191 @@ export class HudOverlay {
   private timerText!: Text;
 
   constructor(private readonly actions: HudActions) {
+    this.root.addChild(
+      this.topLeftGroup,
+      this.utilityBarGroup,
+      this.livesGroup,
+      this.coinGroup
+    );
     this.buildTopLeft();
     this.buildTopCenterUtilityBar();
     this.buildTopRightStack();
+    this.buildPeekPill();
     this.buildBottomBar();
+  }
+
+  setPortraitPeekState(peekingRight: boolean): void {
+    this.peekLabel.text = peekingRight ? '◀ Launch' : 'Target ▶';
+    this.peekBg
+      .clear()
+      .roundRect(0, 0, PILL_WIDTH, PILL_HEIGHT, PILL_RADIUS)
+      .fill({ color: peekingRight ? 0x1e3a5f : FROSTED_FILL, alpha: 0.92 })
+      .roundRect(0, 0, PILL_WIDTH, PILL_HEIGHT, PILL_RADIUS)
+      .stroke({ color: peekingRight ? 0x60a5fa : 0xfacc15, width: 1.5, alpha: 0.72 });
+  }
+
+  layout(metrics: ViewportMetrics): void {
+    const safeL = metrics.safeArea.left;
+    const safeR = metrics.safeArea.right;
+    const safeT = metrics.safeArea.top;
+    const safeB = metrics.safeArea.bottom;
+    const usableW = Math.max(280, metrics.screenWidth - safeL - safeR);
+
+    if (!metrics.isCompactMobile) {
+      this.root.scale.set(metrics.scale);
+      this.root.position.set(metrics.offsetX, metrics.offsetY);
+
+      this.topLeftGroup.scale.set(1);
+      this.topLeftGroup.position.set(0, 0);
+
+      this.utilityBarGroup.scale.set(1);
+      this.utilityBarGroup.position.set(430, 14);
+
+      this.livesGroup.scale.set(1);
+      this.livesGroup.position.set(PILL_X, 14);
+      this.coinGroup.scale.set(1);
+      this.coinGroup.position.set(PILL_X, 54);
+
+      this.speedPill.container.scale.set(1);
+      this.speedPill.baseY = 94;
+      this.speedPill.container.position.set(PILL_X, 94);
+
+      this.forcePill.container.scale.set(1);
+      this.forcePill.baseY = 134;
+      this.forcePill.container.position.set(PILL_X, 134);
+
+      this.peekPill.visible = false;
+
+      this.promptText.style.fontSize = 15.5;
+      this.promptText.style.wordWrap = false;
+      this.promptText.position.set(640, 676);
+
+      this.telemetryText.style.fontSize = 14.5;
+      this.telemetryText.position.set(640, 702);
+
+      this.streakText.style.fontSize = 14.5;
+      this.streakText.anchor.set(1, 0.5);
+      this.streakText.position.set(1256, 676);
+
+      this.timerText.style.fontSize = 14.5;
+      this.timerText.anchor.set(1, 0.5);
+      this.timerText.position.set(1256, 702);
+      return;
+    }
+
+    // Compact mobile (portrait or landscape): render HUD in crisp CSS pixels with safe-area insets
+    this.root.scale.set(1);
+    this.root.position.set(0, 0);
+
+    if (!metrics.isPortrait) {
+      // Mobile landscape (e.g. 844x390)
+      const topScale = Math.min(0.92, usableW / 1060);
+      this.topLeftGroup.scale.set(topScale);
+      this.topLeftGroup.position.set(safeL + 6, safeT + 4);
+
+      const utilScale = Math.min(0.92, (usableW - 470 * topScale) / 390);
+      this.utilityBarGroup.scale.set(Math.max(0.7, utilScale));
+      const utilW = 390 * this.utilityBarGroup.scale.x;
+      this.utilityBarGroup.position.set(
+        safeL + 336 * topScale + (usableW - 336 * topScale - 170 - utilW) * 0.5,
+        safeT + 8
+      );
+
+      const pillScale = Math.max(0.76, Math.min(0.92, usableW / 940));
+      const pillX = metrics.screenWidth - safeR - PILL_WIDTH * pillScale - 8;
+      this.livesGroup.scale.set(pillScale);
+      this.livesGroup.position.set(pillX, safeT + 8);
+      this.coinGroup.scale.set(pillScale);
+      this.coinGroup.position.set(pillX, safeT + 8 + 38 * pillScale);
+
+      this.speedPill.container.scale.set(pillScale);
+      this.speedPill.baseY = safeT + 8 + 76 * pillScale;
+      this.speedPill.container.position.set(pillX, this.speedPill.baseY);
+
+      this.forcePill.container.scale.set(pillScale);
+      this.forcePill.baseY = safeT + 8 + 114 * pillScale;
+      this.forcePill.container.position.set(pillX, this.forcePill.baseY);
+
+      this.peekPill.visible = false;
+
+      const bottomBase = metrics.screenHeight - safeB;
+      this.promptText.style.fontSize = 12;
+      this.promptText.style.wordWrap = false;
+      this.promptText.position.set(safeL + usableW * 0.44, bottomBase - 28);
+
+      this.telemetryText.style.fontSize = 12;
+      this.telemetryText.position.set(safeL + usableW * 0.44, bottomBase - 11);
+
+      this.streakText.style.fontSize = 12;
+      this.streakText.anchor.set(1, 0.5);
+      this.streakText.position.set(metrics.screenWidth - safeR - 10, bottomBase - 28);
+
+      this.timerText.style.fontSize = 12;
+      this.timerText.anchor.set(1, 0.5);
+      this.timerText.position.set(metrics.screenWidth - safeR - 10, bottomBase - 11);
+      return;
+    }
+
+    // Mobile portrait (e.g. 390x844): 3 neat top rows + readable bottom footer above safeB
+    const leftScale = Math.min(0.64, (usableW * 0.5) / 326);
+    this.topLeftGroup.scale.set(leftScale);
+    this.topLeftGroup.position.set(safeL + 2, safeT + 4);
+
+    const row1PillScale = Math.min(0.66, (usableW * 0.44) / (PILL_WIDTH * 2 + 8));
+    const pillStep = PILL_WIDTH * row1PillScale + 6;
+    const rightEdge = metrics.screenWidth - safeR - 8;
+
+    this.coinGroup.scale.set(row1PillScale);
+    this.coinGroup.position.set(rightEdge - PILL_WIDTH * row1PillScale, safeT + 8);
+    this.livesGroup.scale.set(row1PillScale);
+    this.livesGroup.position.set(rightEdge - PILL_WIDTH * row1PillScale - pillStep, safeT + 8);
+
+    // Row 2: full-width utility bar
+    const utilScale = Math.min(1.05, (usableW - 16) / 390);
+    this.utilityBarGroup.scale.set(utilScale);
+    this.utilityBarGroup.position.set(
+      safeL + (usableW - 390 * utilScale) * 0.5,
+      safeT + 46
+    );
+
+    // Row 3: Speed Boost + Force 2X + Target Peek button
+    const row3Scale = Math.min(0.95, (usableW - 24) / (PILL_WIDTH * 3 + 12));
+    const row3W = PILL_WIDTH * row3Scale;
+    const row3Gap = 6;
+    const row3TotalW = row3W * 3 + row3Gap * 2;
+    const row3StartX = safeL + (usableW - row3TotalW) * 0.5;
+    const row3Y = safeT + 46 + 30 * utilScale + 8;
+
+    this.speedPill.container.scale.set(row3Scale);
+    this.speedPill.baseY = row3Y;
+    this.speedPill.container.position.set(row3StartX, row3Y);
+
+    this.forcePill.container.scale.set(row3Scale);
+    this.forcePill.baseY = row3Y;
+    this.forcePill.container.position.set(row3StartX + row3W + row3Gap, row3Y);
+
+    this.peekPill.visible = true;
+    this.peekPill.scale.set(row3Scale);
+    this.peekPill.position.set(row3StartX + (row3W + row3Gap) * 2, row3Y);
+
+    // Bottom strip cleanly above safeB
+    const bottomBase = metrics.screenHeight - safeB;
+    this.promptText.style.fontSize = 11.5;
+    this.promptText.style.wordWrap = true;
+    this.promptText.style.wordWrapWidth = usableW - 20;
+    this.promptText.style.align = 'center';
+    this.promptText.position.set(safeL + usableW * 0.5, bottomBase - 46);
+
+    this.telemetryText.style.fontSize = 12;
+    this.telemetryText.position.set(safeL + usableW * 0.5, bottomBase - 27);
+
+    this.streakText.style.fontSize = 12;
+    this.streakText.anchor.set(0, 0.5);
+    this.streakText.position.set(safeL + 12, bottomBase - 10);
+
+    this.timerText.style.fontSize = 12;
+    this.timerText.anchor.set(1, 0.5);
+    this.timerText.position.set(metrics.screenWidth - safeR - 12, bottomBase - 10);
   }
 
   updateState(snap: HudSnapshot): void {
@@ -203,18 +394,15 @@ export class HudOverlay {
     });
     this.pointsText.position.set(144, 36);
 
-    this.root.addChild(emblemSprite, card, this.levelText, this.pointsText);
+    this.topLeftGroup.addChild(emblemSprite, card, this.levelText, this.pointsText);
   }
 
   private buildTopCenterUtilityBar(): void {
-    // Centered cleanly inside x=370..880 (center 625) at y=14, height=30
-    const barX = 430;
-    const barY = 14;
     const barW = 390;
     const barH = 30;
 
     const barBg = new Graphics();
-    this.drawFrostedRect(barBg, barX, barY, barW, barH, 8, FROSTED_FILL, 0.72, SUBTLE_BORDER, 0.14, 1);
+    this.drawFrostedRect(barBg, 0, 0, barW, barH, 8, FROSTED_FILL, 0.72, SUBTLE_BORDER, 0.14, 1);
 
     const specs: Array<{ text: string; width: number; onClick: () => void; isMute?: boolean }> = [
       { text: 'Index', width: 72, onClick: () => this.actions.onOpenIndex() },
@@ -225,11 +413,11 @@ export class HudOverlay {
     ];
 
     const dividers = new Graphics();
-    let cursorX = barX + 4;
+    let cursorX = 4;
     const buttons: UtilityButton[] = [];
 
     specs.forEach((spec, idx) => {
-      const btn = this.createUtilityButton(cursorX, barY + 2, spec.width, barH - 4, spec.text, spec.onClick);
+      const btn = this.createUtilityButton(cursorX, 2, spec.width, barH - 4, spec.text, spec.onClick);
       buttons.push(btn);
       if (spec.isMute) {
         this.muteBtn = btn;
@@ -237,25 +425,26 @@ export class HudOverlay {
       cursorX += spec.width;
       if (idx < specs.length - 1) {
         const divX = cursorX + 3;
-        dividers.moveTo(divX, barY + 7).lineTo(divX, barY + barH - 7);
+        dividers.moveTo(divX, 7).lineTo(divX, barH - 7);
         cursorX += 6;
       }
     });
     dividers.stroke({ color: 0xffffff, width: 1, alpha: 0.15 });
 
-    this.root.addChild(barBg, dividers, ...buttons.map((b) => b.container));
+    this.utilityBarGroup.position.set(430, 14);
+    this.utilityBarGroup.addChild(barBg, dividers, ...buttons.map((b) => b.container));
   }
 
   private buildTopRightStack(): void {
     this.heartFilledTex = this.createHeartTexture(true);
     this.heartEmptyTex = this.createHeartTexture(false);
 
-    // Row 1 (y=14): Lives: X + glossy 3D red heart
+    // Lives: X + glossy 3D red heart
     const livesPillBg = new Graphics();
     this.drawFrostedRect(
       livesPillBg,
-      PILL_X,
-      14,
+      0,
+      0,
       PILL_WIDTH,
       PILL_HEIGHT,
       PILL_RADIUS,
@@ -276,19 +465,22 @@ export class HudOverlay {
       },
     });
     this.livesText.anchor.set(1, 0.5);
-    this.livesText.position.set(1217, 31);
+    this.livesText.position.set(117, 17);
 
     this.heartSprite = new Sprite(this.heartFilledTex);
     this.heartSprite.anchor.set(0.5);
     this.heartSprite.scale.set(0.5);
-    this.heartSprite.position.set(1236, 31);
+    this.heartSprite.position.set(136, 17);
 
-    // Row 2 (y=54): Coin: X + glossy 3D gold coin
+    this.livesGroup.position.set(PILL_X, 14);
+    this.livesGroup.addChild(livesPillBg, this.livesText, this.heartSprite);
+
+    // Coin: X + glossy 3D gold coin
     const coinPillBg = new Graphics();
     this.drawFrostedRect(
       coinPillBg,
-      PILL_X,
-      54,
+      0,
+      0,
       PILL_WIDTH,
       PILL_HEIGHT,
       PILL_RADIUS,
@@ -302,7 +494,7 @@ export class HudOverlay {
     const coinSprite = new Sprite(this.createCoinTexture());
     coinSprite.anchor.set(0.5);
     coinSprite.scale.set(0.5);
-    coinSprite.position.set(1236, 71);
+    coinSprite.position.set(136, 17);
 
     this.coinsText = new Text({
       text: 'Coin: 0',
@@ -314,7 +506,10 @@ export class HudOverlay {
       },
     });
     this.coinsText.anchor.set(1, 0.5);
-    this.coinsText.position.set(1217, 71);
+    this.coinsText.position.set(117, 17);
+
+    this.coinGroup.position.set(PILL_X, 54);
+    this.coinGroup.addChild(coinPillBg, coinSprite, this.coinsText);
 
     // Row 3 (y=94): Speed Boost + glossy 3D lightning bolt
     this.speedPill = this.createBoostPill(94, 'Speed Boost', true, () =>
@@ -327,15 +522,39 @@ export class HudOverlay {
     );
 
     this.root.addChild(
-      livesPillBg,
-      this.livesText,
-      this.heartSprite,
-      coinPillBg,
-      coinSprite,
-      this.coinsText,
       this.speedPill.container,
       this.forcePill.container
     );
+  }
+
+  private buildPeekPill(): void {
+    this.peekPill = new Container();
+    this.peekPill.visible = false;
+    this.peekPill.eventMode = 'static';
+    this.peekPill.cursor = 'pointer';
+    this.peekPill.hitArea = new Rectangle(0, -4, PILL_WIDTH, PILL_HEIGHT + 8);
+
+    this.peekBg = new Graphics();
+    this.peekLabel = new Text({
+      text: 'Target ▶',
+      style: {
+        fontFamily: '"Trebuchet MS", "Segoe UI", sans-serif',
+        fontSize: 13,
+        fontWeight: '700',
+        fill: 0xffffff,
+      },
+    });
+    this.peekLabel.anchor.set(0.5);
+    this.peekLabel.position.set(PILL_WIDTH * 0.5, PILL_HEIGHT * 0.5);
+    this.peekPill.addChild(this.peekBg, this.peekLabel);
+
+    this.peekPill.on('pointerdown', (e) => {
+      e.stopPropagation();
+      this.actions.onTogglePeekPage?.();
+    });
+
+    this.setPortraitPeekState(false);
+    this.root.addChild(this.peekPill);
   }
 
   private buildBottomBar(): void {
@@ -408,7 +627,7 @@ export class HudOverlay {
   ): UtilityButton {
     const container = new Container();
     container.position.set(x, y);
-    container.hitArea = new Rectangle(0, 0, width, height);
+    container.hitArea = new Rectangle(0, -6, width, height + 12);
     container.eventMode = 'static';
     container.cursor = 'pointer';
 
@@ -492,19 +711,21 @@ export class HudOverlay {
       container.addChild(bg, label);
     }
 
+    const pill: BoostPill = { container, bg, label, baseY: y };
+
     container.on('pointerdown', (e) => {
       e.stopPropagation();
-      container.y = y + 1;
+      container.y = pill.baseY + 1;
       onClick();
     });
     container.on('pointerup', () => {
-      container.y = y;
+      container.y = pill.baseY;
     });
     container.on('pointerupoutside', () => {
-      container.y = y;
+      container.y = pill.baseY;
     });
 
-    return { container, bg, label, baseY: y };
+    return pill;
   }
 
   private styleBoostPill(

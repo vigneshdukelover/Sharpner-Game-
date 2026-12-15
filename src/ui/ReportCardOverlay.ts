@@ -1,4 +1,5 @@
 import { Container, Graphics, Text } from 'pixi.js';
+import type { ViewportMetrics } from '../core/ViewportManager';
 
 export interface ReportCardStats {
   totalStars: number;
@@ -57,6 +58,31 @@ export class ReportCardOverlay {
 
   close(): void {
     this.root.visible = false;
+  }
+
+  layout(metrics: ViewportMetrics): void {
+    this.scrim
+      .clear()
+      .rect(0, 0, metrics.screenWidth, metrics.screenHeight)
+      .fill({ color: 0x1a120d, alpha: 0.62 });
+
+    if (!metrics.isCompactMobile) {
+      this.card.position.set(
+        metrics.offsetX + 640 * metrics.scale,
+        metrics.offsetY + 360 * metrics.scale
+      );
+      this.card.scale.set(metrics.scale);
+      return;
+    }
+
+    const usableW = Math.max(240, metrics.screenWidth - metrics.safeArea.left - metrics.safeArea.right);
+    const usableH = Math.max(240, metrics.screenHeight - metrics.safeArea.top - metrics.safeArea.bottom);
+    const fitScale = Math.min(1.08, (usableW - 24) / 530, (usableH - 24) / 376);
+    this.card.scale.set(Math.max(0.5, fitScale));
+    this.card.position.set(
+      metrics.safeArea.left + usableW * 0.5,
+      metrics.safeArea.top + usableH * 0.5
+    );
   }
 
   private buildCard(): void {

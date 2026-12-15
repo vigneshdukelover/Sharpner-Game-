@@ -82,6 +82,11 @@ const {
 } = await import('../src/physics/BookSurfaceModel.ts');
 const { BOOK_TILT_RAD, BookPerspective } = await import('../src/physics/BookPerspective.ts');
 const { SHARPENER_SIZE, SharpenerPhysicsWorld } = await import('../src/physics/SharpenerBody.ts');
+const {
+  PORTRAIT_LEFT_PAGE_X,
+  PORTRAIT_RIGHT_PAGE_X,
+  ViewportManager,
+} = await import('../src/core/ViewportManager.ts');
 
 function boxesOverlap(
   a: { x: number; y: number; width: number; height: number },
@@ -758,5 +763,60 @@ describe('SharpenerPhysicsWorld mechanics', () => {
       }
       assert.equal(hitFromRail, true, `CH.${level.id} must be winnable from footer launch rail`);
     }
+  });
+});
+
+describe('ViewportManager mobile responsive & single-page portrait framing', () => {
+  it('preserves 1:1 1280x720 desktop layout with zero offsets', () => {
+    const vm = new ViewportManager();
+    const m = vm.update(1280, 720);
+    assert.equal(m.isPortrait, false);
+    assert.equal(m.isCompactMobile, false);
+    assert.equal(m.scale, 1);
+    assert.equal(m.offsetX, 0);
+    assert.equal(m.offsetY, 0);
+  });
+
+  it('adapts mobile landscape (844x390) with notch safe-area insets', () => {
+    const vm = new ViewportManager();
+    const m = vm.update(844, 390, { top: 0, right: 44, bottom: 21, left: 44 });
+    assert.equal(m.isPortrait, false);
+    assert.equal(m.isCompactMobile, true);
+    assert.ok(m.offsetX >= 44, `offsetX (${m.offsetX}) must respect left safe area`);
+    assert.ok(m.scale > 0.48 && m.scale < 0.56, `unexpected landscape scale ${m.scale}`);
+  });
+
+  it('zooms into single-page sequential view in mobile portrait (390x844) and clamps focusX', () => {
+    const vm = new ViewportManager();
+    vm.setPortraitFocusX(100);
+    assert.equal(vm.getPortraitFocusX(), PORTRAIT_LEFT_PAGE_X);
+
+    const leftM = vm.update(390, 844, { top: 47, right: 0, bottom: 34, left: 0 });
+    assert.equal(leftM.isPortrait, true);
+    assert.equal(leftM.isCompactMobile, true);
+    assert.ok(leftM.scale > 0.62, `portrait scale (${leftM.scale}) should zoom ~0.68x for single page`);
+
+    const worldCenterLeft = vm.screenToWorld(195, 400);
+    assert.ok(
+      Math.abs(worldCenterLeft.x - PORTRAIT_LEFT_PAGE_X) < 1,
+      `portrait center should align to left page (${worldCenterLeft.x})`
+    );
+
+    vm.setPortraitFocusX(1100);
+    assert.equal(vm.getPortraitFocusX(), PORTRAIT_RIGHT_PAGE_X);
+    vm.update(390, 844, { top: 47, right: 0, bottom: 34, left: 0 });
+    const worldCenterRight = vm.screenToWorld(195, 400);
+    assert.ok(
+      Math.abs(worldCenterRight.x - PORTRAIT_RIGHT_PAGE_X) < 1,
+      `portrait center should align to right page (${worldCenterRight.x})`
+    );
+  });
+
+  it('guards against 0x0 WebView startup dimensions', () => {
+    const vm = new ViewportManager();
+    const m = vm.update(0, 0);
+    assert.equal(m.screenWidth, 1);
+    assert.equal(m.screenHeight, 1);
+    assert.ok(m.scale > 0);
   });
 });

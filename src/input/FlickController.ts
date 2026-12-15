@@ -121,6 +121,25 @@ export class FlickController {
     return this.unproject ? this.unproject(world.x, world.y) : world;
   }
 
+  private getGrabRadius(pointerType: string): number {
+    if (pointerType !== 'touch') return SHARPENER_GRAB_RADIUS;
+    const scale = Math.max(0.25, this.viewport.getMetrics().scale);
+    return Math.max(SHARPENER_GRAB_RADIUS, 36 / scale);
+  }
+
+  private getEffectiveMaxDragPx(pointerType: string, anchorClientY: number): number {
+    if (pointerType !== 'touch') return MAX_DRAG_PX;
+    const metrics = this.viewport.getMetrics();
+    const scale = Math.max(0.25, metrics.scale);
+    const rect = this.targetElement.getBoundingClientRect();
+    const bottomEdge = rect.height > 0 ? rect.bottom : metrics.screenHeight;
+    const remainingCss = Math.max(48, bottomEdge - 10 - anchorClientY);
+    const remainingWorld = remainingCss / scale;
+    return Math.min(MAX_DRAG_PX, Math.max(96, remainingWorld * 0.92));
+  }
+
+  private anchorClientY = 0;
+
   private handlePointerDown = (ev: PointerEvent): void => {
     if (!this.enabled || this.gestureMode !== 'none') return;
     if (ev.button !== 0 && ev.pointerType === 'mouse') return;
@@ -128,6 +147,7 @@ export class FlickController {
     this.activePointerId = ev.pointerId;
     this.targetElement.setPointerCapture?.(ev.pointerId);
     this.anchorWorld = this.toWorld(ev);
+    this.anchorClientY = ev.clientY;
     this.sharpenerStartX = this.sharpenerWorld.x;
 
     const distToSharpener = Math.hypot(
@@ -136,8 +156,9 @@ export class FlickController {
     );
 
     const onFooterLine = Math.abs(this.sharpenerWorld.y - FOOTER_LAUNCH_Y) <= 18;
+    const grabRadius = this.getGrabRadius(ev.pointerType);
 
-    if (this.canReposition && onFooterLine && distToSharpener <= SHARPENER_GRAB_RADIUS) {
+    if (this.canReposition && onFooterLine && distToSharpener <= grabRadius) {
       this.gestureMode = 'pending';
       this.aimState = {
         ...this.aimState,
@@ -231,7 +252,8 @@ export class FlickController {
     if (angleDeg < -180) angleDeg += 360;
     if (angleDeg > 180) angleDeg -= 360;
 
-    const rawPower = (dist - MIN_DRAG_PX) / (MAX_DRAG_PX - MIN_DRAG_PX);
+    const maxDrag = this.getEffectiveMaxDragPx(ev.pointerType, this.anchorClientY);
+    const rawPower = (dist - MIN_DRAG_PX) / Math.max(1, maxDrag - MIN_DRAG_PX);
     const clampedPower = Math.max(0, Math.min(1, rawPower));
     const calibratedPower = Math.pow(clampedPower, 1.12);
     const forceTier: ForceTier =
