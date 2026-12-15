@@ -38,7 +38,8 @@ Sharpner Game/
 │   ├── input/
 │   │   └── FlickController.ts          # Dual-mode pointer controller (Footer Drag & Position vs Pull-Back Flick)
 │   ├── levels/
-│   │   ├── LandingEvaluator.ts         # Pure landing precedence & scoring/penalty/near-miss evaluator
+│   │   ├── IllustrationSilhouette.ts   # Exact 17-shape closed cutout hulls + pointInPolygon & distanceToPolygonEdge
+│   │   ├── LandingEvaluator.ts         # Shape-accurate cutout landing precedence & scoring/penalty/near-miss evaluator
 │   │   ├── levels.ts                   # 8 BOOK_LEVELS definitions (dense prose, multi-vignettes, diagrams, props)
 │   │   └── types.ts                    # Level, IllustrationTargetSpec (variant), BookDiagramSpec, paper-theme types
 │   ├── physics/

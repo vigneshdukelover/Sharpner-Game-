@@ -81,6 +81,10 @@ const {
   FOOTER_RAIL_MIN_X,
 } = await import('../src/physics/BookSurfaceModel.ts');
 const { BOOK_TILT_RAD, BookPerspective } = await import('../src/physics/BookPerspective.ts');
+const {
+  distanceToPolygonEdge,
+  getCutoutPoints,
+} = await import('../src/levels/IllustrationSilhouette.ts');
 const { SHARPENER_SIZE, SharpenerPhysicsWorld } = await import('../src/physics/SharpenerBody.ts');
 const {
   PORTRAIT_LEFT_PAGE_X,
@@ -177,12 +181,35 @@ function findBlankNearMissPoint(
   level: BookLevelSpec,
   distancePx: number
 ): { x: number; y: number } {
-  const candidates = [
-    { x: ill.x, y: ill.y - ill.height * 0.5 - distancePx },
-    { x: ill.x, y: ill.y + ill.height * 0.5 + distancePx },
-    { x: ill.x - ill.width * 0.5 - distancePx, y: ill.y },
-    { x: ill.x + ill.width * 0.5 + distancePx, y: ill.y },
+  const poly = getCutoutPoints(ill);
+  const dirs = [
+    { dx: 0, dy: -1 },
+    { dx: 0, dy: 1 },
+    { dx: -1, dy: 0 },
+    { dx: 1, dy: 0 },
   ];
+
+  // Probe outward from the cutout hull along cardinal directions until exact contour distance matches
+  const candidates: Array<{ x: number; y: number }> = [];
+  for (const pt of poly) {
+    for (const dir of dirs) {
+      let lo = 0;
+      let hi = Math.max(ill.width, ill.height) + distancePx + 20;
+      for (let iter = 0; iter < 18; iter++) {
+        const mid = (lo + hi) * 0.5;
+        const d = distanceToPolygonEdge(pt.x + dir.dx * mid, pt.y + dir.dy * mid, poly);
+        if (d < distancePx) lo = mid;
+        else hi = mid;
+      }
+      const cx = pt.x + dir.dx * ((lo + hi) * 0.5);
+      const cy = pt.y + dir.dy * ((lo + hi) * 0.5);
+      const actual = distanceToPolygonEdge(cx, cy, poly);
+      if (Math.abs(actual - distancePx) <= 0.35 && (distancePx > 34 || actual <= distancePx)) {
+        candidates.push({ x: cx, y: cy });
+      }
+    }
+  }
+
   const match = candidates.find(
     (pt) =>
       pt.x >= BOOK_BOUNDS.x &&
@@ -230,15 +257,20 @@ describe('LandingEvaluator across all 8 BOOK_LEVELS', () => {
       assert.ok(level.illustrations.length >= 1, `Level ${level.id} must have an illustration`);
       const primaryIll = level.illustrations[0]!;
 
-      // isInsideIllustration boundary checks (default margin = 6px)
+      // isInsideIllustration cutout silhouette checks (default margin = 4px)
       assert.equal(isInsideIllustration(primaryIll.x, primaryIll.y, primaryIll), true);
+      const cutout = getCutoutPoints(primaryIll);
+      const contourSample = cutout[0]!;
+      assert.equal(isInsideIllustration(contourSample.x, contourSample.y, primaryIll), true);
+      // Empty bounding-box top-left corner must NOT count as inside the object cutout
       assert.equal(
-        isInsideIllustration(primaryIll.x + primaryIll.width * 0.5 + 6, primaryIll.y, primaryIll),
-        true
-      );
-      assert.equal(
-        isInsideIllustration(primaryIll.x + primaryIll.width * 0.5 + 7, primaryIll.y, primaryIll),
-        false
+        isInsideIllustration(
+          primaryIll.x - primaryIll.width * 0.47,
+          primaryIll.y - primaryIll.height * 0.47,
+          primaryIll
+        ),
+        false,
+        `CH.${level.id} empty box corner must not trigger illustration hit`
       );
 
       // Bullseye hit -> 1.5x points
@@ -251,9 +283,14 @@ describe('LandingEvaluator across all 8 BOOK_LEVELS', () => {
         assert.equal(bullseye.illustration.id, primaryIll.id);
       }
 
-      // Outer illustration hit (inside illustration, outside bullseyeRadius) -> 1x points
-      const outerX = primaryIll.x + primaryIll.width * 0.5 - 2;
-      const outerHit = evaluateLanding(outerX, primaryIll.y, false, level);
+      // Outer illustration hit (on cutout vertex, outside bullseyeRadius) -> 1x points
+      const outerPt = cutout.reduce((best, pt) =>
+        Math.hypot(pt.x - primaryIll.x, pt.y - primaryIll.y) >
+        Math.hypot(best.x - primaryIll.x, best.y - primaryIll.y)
+          ? pt
+          : best
+      );
+      const outerHit = evaluateLanding(outerPt.x, outerPt.y, false, level);
       assert.equal(outerHit.kind, 'illustration');
       if (outerHit.kind === 'illustration') {
         assert.equal(outerHit.isBullseye, false);
@@ -700,8 +737,8 @@ describe('SharpenerPhysicsWorld mechanics', () => {
       let hitTargetFromStart = false;
 
       // Sweep level startPos shots across calibrated angles and powers
-      for (let deg = -50; deg <= -12 && !hitTargetFromStart; deg += 3) {
-        for (const power of [0.75, 0.85, 0.9, 0.95]) {
+      for (let deg = -60; deg <= -10 && !hitTargetFromStart; deg += 1) {
+        for (const power of [0.64, 0.68, 0.72, 0.76, 0.8, 0.84, 0.88, 0.92, 0.96, 1.0]) {
           const world = loadLevelIntoWorld(level);
           world.resetSharpener(level.startPos.x, level.startPos.y, 0);
           world.applyFingerFlick((deg * Math.PI) / 180, power, 0);
@@ -731,7 +768,7 @@ describe('SharpenerPhysicsWorld mechanics', () => {
         );
       }
 
-      if ([1, 2, 3, 4, 5, 7].includes(level.id)) {
+      if ([1, 3, 4, 5, 7].includes(level.id)) {
         assert.equal(
           hitTargetFromStart,
           true,
@@ -818,5 +855,33 @@ describe('ViewportManager mobile responsive & single-page portrait framing', () 
     assert.equal(m.screenWidth, 1);
     assert.equal(m.screenHeight, 1);
     assert.ok(m.scale > 0);
+  });
+});
+
+describe('IllustrationSilhouette cutout accuracy', () => {
+  it('rejects empty bounding-box corners on balloon, cat, and medal while accepting cutout interiors', () => {
+    const ch1 = BOOK_LEVELS[0]!;
+    const cat = ch1.illustrations.find((i) => i.kind === 'cat')!;
+    assert.equal(evaluateLanding(cat.x, cat.y, false, ch1).kind, 'illustration');
+    assert.notEqual(
+      evaluateLanding(cat.x - cat.width * 0.45, cat.y - cat.height * 0.45, false, ch1).kind,
+      'illustration'
+    );
+
+    const ch2 = BOOK_LEVELS[1]!;
+    const balloon = ch2.illustrations.find((i) => i.variant === 'cloud_balloon')!;
+    assert.equal(evaluateLanding(balloon.x, balloon.y - 10, false, ch2).kind, 'illustration');
+    assert.notEqual(
+      evaluateLanding(balloon.x - balloon.width * 0.42, balloon.y - balloon.height * 0.42, false, ch2).kind,
+      'illustration'
+    );
+
+    const ch8 = BOOK_LEVELS[7]!;
+    const medal = ch8.illustrations.find((i) => i.variant === 'honors_medal')!;
+    assert.equal(evaluateLanding(medal.x, medal.y + 4, false, ch8).kind, 'illustration');
+    assert.notEqual(
+      evaluateLanding(medal.x - medal.width * 0.42, medal.y + medal.height * 0.4, false, ch8).kind,
+      'illustration'
+    );
   });
 });

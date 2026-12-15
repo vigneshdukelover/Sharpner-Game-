@@ -1,4 +1,6 @@
 import { Container, Graphics, Sprite, Texture } from 'pixi.js';
+import { getLocalCutoutPoints, type Point2D } from '../levels/IllustrationSilhouette';
+import { distanceToIllustrationEdge, isInsideIllustration } from '../levels/LandingEvaluator';
 import type { IllustrationKind, IllustrationTargetSpec } from '../levels/types';
 import { BookPerspective } from '../physics/BookPerspective';
 
@@ -98,11 +100,10 @@ export class StoryIllustrationRenderer {
 
       const hw = spec.width * 0.5;
       const hh = spec.height * 0.5;
-      const dx = Math.abs(sharpenerX - spec.x);
-      const dy = Math.abs(sharpenerY - spec.y);
-      const isHovering = insideAny && dx <= hw + 10 && dy <= hh + 10;
-      const dist = Math.hypot(sharpenerX - spec.x, sharpenerY - spec.y);
-      const proximity = Math.max(0, 1 - dist / (Math.max(hw, hh) * 2.4));
+      const isHovering = insideAny && isInsideIllustration(sharpenerX, sharpenerY, spec);
+      const edgeDist = distanceToIllustrationEdge(sharpenerX, sharpenerY, spec);
+      const maxSpan = Math.max(hw, hh);
+      const proximity = isHovering ? 1 : Math.max(0, 1 - edgeDist / (maxSpan * 1.45));
 
       // Keep storybook illustrations completely borderless at idle
       if (!isHovering && proximity <= 0.45) continue;
@@ -114,30 +115,42 @@ export class StoryIllustrationRenderer {
 
       const approachT = isHovering ? 1 : Math.min(1, (proximity - 0.45) / 0.55);
       const pulse = 1 + Math.sin(this.pulseTime * 2.2) * (isHovering ? 0.018 : 0.012);
-      const w = spec.width * pulse;
-      const h = spec.height * pulse;
-      const rx = -w * 0.5 - 3;
-      const ry = -h * 0.5 - 3;
 
       const glowColor = isHovering ? 0x34a853 : 0xe8b93a;
       const coreColor = isHovering ? 0x2e854e : 0xd4a12a;
 
-      frameGfx
-        .roundRect(rx - 3, ry - 3, w + 12, h + 12, 16)
-        .stroke({ color: glowColor, width: 7, alpha: 0.14 * approachT })
-        .roundRect(rx, ry, w + 6, h + 6, 14)
+      const outerPts = getLocalCutoutPoints(spec, pulse * 1.05);
+      this.traceSmoothClosedContour(frameGfx, outerPts)
+        .stroke({ color: glowColor, width: 7, alpha: 0.14 * approachT, join: 'round' });
+
+      const corePts = getLocalCutoutPoints(spec, pulse);
+      this.traceSmoothClosedContour(frameGfx, corePts)
         .stroke({
           color: coreColor,
           width: isHovering ? 2.8 : 2,
-          alpha: (isHovering ? 0.9 : 0.68) * approachT,
+          alpha: (isHovering ? 0.92 : 0.7) * approachT,
+          join: 'round',
         });
 
       if (isHovering) {
-        frameGfx
-          .roundRect(-hw, -hh, spec.width, spec.height, 14)
+        const fillPts = getLocalCutoutPoints(spec, 1);
+        this.traceSmoothClosedContour(frameGfx, fillPts)
           .fill({ color: 0x34a853, alpha: 0.12 });
       }
     }
+  }
+
+  private traceSmoothClosedContour(gfx: Graphics, pts: readonly Point2D[]): Graphics {
+    if (pts.length < 3) return gfx;
+    const last = pts[pts.length - 1]!;
+    const first = pts[0]!;
+    gfx.moveTo((last.x + first.x) * 0.5, (last.y + first.y) * 0.5);
+    for (let i = 0; i < pts.length; i++) {
+      const curr = pts[i]!;
+      const next = pts[(i + 1) % pts.length]!;
+      gfx.quadraticCurveTo(curr.x, curr.y, (curr.x + next.x) * 0.5, (curr.y + next.y) * 0.5);
+    }
+    return gfx.closePath();
   }
 
   private applyPerspectiveTransforms(): void {

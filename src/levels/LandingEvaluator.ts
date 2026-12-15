@@ -1,3 +1,8 @@
+import {
+  distanceToPolygonEdge,
+  getCutoutPoints,
+  pointInPolygon,
+} from './IllustrationSilhouette';
 import type { BookLevelSpec, IllustrationTargetSpec, TextBlockSpec } from './types';
 
 export type LandingOutcome =
@@ -21,7 +26,7 @@ export type LandingOutcome =
     };
 
 export const TEXT_PENALTY_POINTS = 150;
-const ILLUSTRATION_FORGIVENESS_PX = 6;
+const ILLUSTRATION_FORGIVENESS_PX = 4;
 const TEXT_INSET_PX = 2;
 const NEAR_MISS_THRESHOLD_PX = 34;
 
@@ -31,10 +36,9 @@ export function isInsideIllustration(
   ill: IllustrationTargetSpec,
   margin = ILLUSTRATION_FORGIVENESS_PX
 ): boolean {
-  return (
-    Math.abs(x - ill.x) <= ill.width * 0.5 + margin &&
-    Math.abs(y - ill.y) <= ill.height * 0.5 + margin
-  );
+  const poly = getCutoutPoints(ill);
+  if (pointInPolygon(x, y, poly)) return true;
+  return distanceToPolygonEdge(x, y, poly) <= margin;
 }
 
 export function isInsideTextBlock(
@@ -54,9 +58,7 @@ export function distanceToIllustrationEdge(
   y: number,
   ill: IllustrationTargetSpec
 ): number {
-  const dx = Math.max(0, Math.abs(x - ill.x) - ill.width * 0.5);
-  const dy = Math.max(0, Math.abs(y - ill.y) - ill.height * 0.5);
-  return Math.hypot(dx, dy);
+  return distanceToPolygonEdge(x, y, getCutoutPoints(ill));
 }
 
 /**
