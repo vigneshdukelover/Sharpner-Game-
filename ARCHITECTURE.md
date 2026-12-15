@@ -105,10 +105,10 @@ Verified post-Wave 1–2 outputs (`npm run build:*`, 11 files per portal dir):
 ## 4. Coordinate System & Rendering Layer Stack (Layers 0–5)
 
 ### Viewport & Stage Hierarchy
-- **`ViewportManager` (`src/core/ViewportManager.ts`)**: Fits a fixed `WORLD_WIDTH = 1280` × `WORLD_HEIGHT = 720` logical stage into any screen size via uniform letterboxing (`scale = Math.min(screenWidth / 1280, screenHeight / 720)`), clamping dimensions `>= 1` px (`Math.max(1, Math.floor(...))`) to guard against `0x0` WebView startup states.
+- **`ViewportManager` (`src/core/ViewportManager.ts`)**: Adapts the `1280×720` stage across desktop, mobile landscape, and mobile portrait (`SafeAreaInsets`, `isPortrait`, `isCompactMobile`, `>= 1px` WebView startup safety). In landscape, fits `1280×720` uniformly inside safe-area bounds; in portrait (`screenHeight > screenWidth`), zooms onto **one side page sequentially** (`PORTRAIT_LEFT_PAGE_X = 385` ↔ `PORTRAIT_RIGHT_PAGE_X = 895`, tracked dynamically by `GameApp.updatePortraitCamera` and toggled via `Target ▶` / `◀ Launch`).
 - **`GameApp` Stage Graph (`this.app.stage`)**:
   1. `deskScene.screenBackdrop` (full-viewport screen space behind `worldRoot`)
-  2. `worldRoot` (scaled & centered to `1280x720` logical space):
+  2. `worldRoot` (scaled & positioned by `ViewportManager`):
      1. `stagePlayLayer` (receives camera impact shake):
         - `deskScene.worldProps` (**Layer 0**)
         - `bookRenderer.root` (**Layers 1–2**)
@@ -116,11 +116,13 @@ Verified post-Wave 1–2 outputs (`npm run build:*`, 11 files per portal dir):
         - `sharpenerRenderer.root` (**Layer 3**)
         - `handRenderer.root` (**Layer 4**)
         - `pageTurnOverlay.root` (**Layer 4/5 transition**)
-     2. `stageTapCatcher` (`1280x720` invisible Pixi hit-area catching tap-to-retry / tap-to-advance)
-     3. `hudOverlay.root` (**Layer 5**)
-     4. `overlayLayer` (`floatingCallout` and `statusStampContainer` stamp)
-     5. `indexOverlay.root` (modal TOC)
-     6. `reportCardOverlay.root` (modal end-of-book report card)
+     2. `overlayLayer` (`floatingCallout`)
+  3. `uiRoot` (responsive screen-space UI container on compact mobile, or `1280×720`-scaled on desktop):
+     1. `stageTapCatcher` (full-viewport `screenWidth × screenHeight` tap-to-retry / tap-to-advance)
+     2. `hudOverlay.root` (**Layer 5** via `layout(metrics)`)
+     3. `statusStampContainer` (centered end/hit stamp)
+     4. `indexOverlay.root` (responsive single-col or two-page modal TOC)
+     5. `reportCardOverlay.root` (responsive scaled modal report card)
 
 ### Layer Breakdown
 
@@ -147,14 +149,13 @@ Verified post-Wave 1–2 outputs (`npm run build:*`, 11 files per portal dir):
    - **`PageTurnOverlay`**: `520ms` cubic ease-in-out turning leaf sweeping `theta` `0 -> PI` across `BOOK_BOUNDS`, with `setBookPerspective(p)` projecting turning-leaf corners, cast shadow, and spine-fold curl bar onto the tilted curved spread; calls `onMidpoint()` at `t >= 0.5` and `onComplete()` at `rawT >= 1`.
 
 5. **Layer 5 — UI & Modals (`src/ui/*`)**:
-   - **`HudOverlay`**:
-     - *Top-Left*: 2x Canvas2D gradient `Sharpner` (`#ffe675 -> #ffd147 -> #f59e0b`) / `Flick` (`#a6e1ff -> #6ec6ff -> #2596be`) emblem (`Texture.from(canvas)`) beside a frosted glass card (`(130, 14)`, `196x46`, `0x181c23` `alpha: 0.88`, top specular sheen) displaying `Level X / Y` and `Points: X,XXX`.
-     - *Top-Center*: Low-profile translucent dark glass utility bar (`(430, 14)`, `390x30`, `alpha: 0.72`) with `Index | Prev | Next | SFX On/Off | Reset` buttons (`e.stopPropagation()`).
-     - *Top-Right Vertical Stack* (`x=1100`, `156x34` beveled glass pills at `y=14, 54, 94, 134`): `Lives: X` + 2x Canvas2D glossy red heart (`heartFilledTex`/`heartEmptyTex`); `Coin: X` + 2x Canvas2D gold coin; `Speed Boost` + 2x Canvas2D lightning bolt (`onToggleSpeedBoost`); `Force 2X` (`onToggleForce2x`). Active boosts render emerald fill (`0x1b4332`), `0x4ade80` border (`width: 2`), and `[ON]` suffix cleanly within `156px`.
-     - *Bottom Strip*: Borderless over dark desk (`promptText` at `(640, 676)` in `0xf7d046`, crisp white `telemetryText` at `(640, 702)`, right-aligned `Streak: X` at `(1256, 676)` above `Time Left: M:SS` at `(1256, 702)` turning `0xff5a47` vermilion at `<= 10s`).
-   - **`TutorialHint`**: Shown on Level 1 (`showAt(310, 596)`). Label `"DRAG SHARPENER OR PULL BACK & RELEASE"` sits at local `(0, -48)` above the sharpener/halo with an `1800ms` pull-back loop; dismissed permanently on first reposition, aim `power > 0.05`, or flick.
-   - **`IndexOverlay`**: Modal two-page Table of Contents (`BOOK_BOUNDS`, scrim `0x1a120d` `alpha: 0.58`) showing `PTS | COINS | STARS/24 | STREAK` and 8 clickable chapter rows (`ACTIVE`/`REPLAY`/`OPEN`, 3 stars, brass clip icon).
-   - **`ReportCardOverlay`**: Modal `530x376` ruled `"NOTEBOOK REPORT CARD"` centered at `(640, 360)` computing `FINAL GRADE` (`A+` at `>= 0.92` stars & all clips, `A` at `>= 0.8`, `B+` at `>= 0.65`, else `PASS`), displaying summary stats with `"REPLAY FROM CH. 1"` and `"OPEN INDEX"` buttons.
+   - **`HudOverlay` (`layout(metrics)`)**:
+     - On desktop (`!isCompactMobile`): preserves exact `1280×720` coordinates.
+     - On compact mobile landscape (`!isPortrait`): renders in crisp CSS pixels respecting `safeArea`, with top-left card, scaled center utility bar (`38px` touch hitArea), top-right 4 pills, and safe-area-padded bottom telemetry.
+     - On mobile portrait (`isPortrait`): wraps cleanly into 3 compact top rows (Row 1: `Sharpner Flick` + `Level/Points` + `Lives` + `Coin`; Row 2: full-width `Index | Prev | Next | SFX | Reset` bar; Row 3: `Speed Boost` + `Force 2X` + `Target ▶` / `◀ Launch` page-peek toggle) plus a safe-area-padded bottom telemetry strip.
+   - **`TutorialHint`**: Shown on Level 1 (`showAt(310, 596)`). Label `"DRAG SHARPENER OR PULL BACK & RELEASE"` sits at local `(0, -48)` above the sharpener with an `1800ms` pull-back loop; dismissed permanently on first reposition, aim `power > 0.05`, or flick.
+   - **`IndexOverlay` (`layout(metrics)`)**: Full-viewport scrim; two-page spread on desktop/wide screens, switching dynamically on compact mobile to a responsive single-column (or 2×4) touch-friendly sheet (`>= 42px` rows).
+   - **`ReportCardOverlay` (`layout(metrics)`)**: Full-viewport scrim centering the `530×376` ruled `"NOTEBOOK REPORT CARD"` scaled cleanly to fit any screen (`FINAL GRADE` `A+/A/B+/PASS`, `"REPLAY FROM CH. 1"`, `"OPEN INDEX"`).
 
 ---
 
