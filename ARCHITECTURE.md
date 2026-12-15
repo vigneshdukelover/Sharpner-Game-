@@ -145,7 +145,7 @@ Verified post-Wave 1–2 outputs (`npm run build:*`, 11 files per portal dir):
 
 4. **Layer 4 — `HandRenderer`, `VfxBurstLayer` & `PageTurnOverlay` (`src/render/*`)**:
    - **`HandRenderer`**: Child order `guideGfx` → `rippleGfx` → `shadowRig` → `handRig` → `gaugeBadge`.
-     - Loads 3 Vite-bundled photorealistic WebP human right-hand assets (`src/assets/hand-cocked.webp`, `hand-cradle.webp`, `hand-flicked.webp`, `480x235`, `~19–20 KB` each) via `preload()` (`Assets.load`) with alpha-silhouette drop shadow (`handShadowSprite`), driven by **`FlickFingerPhysics`** (pull tension, `highTensionTremorPx`, and damped harmonic whip release).
+     - Loads 3 Vite-bundled photorealistic Carrom-style WebP human hand assets (`src/assets/hand-cocked.webp`, `hand-cradle.webp`, `hand-flicked.webp`, `480x268`, `~23–25 KB` each, `anchor: (0.48, 0.80)`, `scale: 0.56`) via `preload()` (`Assets.load`) with alpha-silhouette drop shadow (`handShadowSprite`), driven by **`FlickFingerPhysics`** (pull tension, `highTensionTremorPx`, and damped harmonic whip release).
      - **Curved Segmented Force & Angle Gauge**: Projected via `BookPerspective`, with every `.arc()` routed through `strokeArc()`.
    - **`VfxBurstLayer` (`src/render/VfxBurstLayer.ts`)**: Pooled confetti/starburst particles, golden coin arcs to HUD, expanding ink rings, and impact dust puffs.
    - **`PageTurnOverlay`**: `520ms` cubic ease-in-out turning leaf sweeping `theta` `0 -> PI` across `BOOK_BOUNDS`.

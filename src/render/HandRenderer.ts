@@ -7,9 +7,9 @@ import { BOOK_TILT_RAD, BookPerspective } from '../physics/BookPerspective';
 
 // Ergonomic bottom-right forearm entry angle (~ -110 deg) so the hand sits naturally on the spread
 const WRIST_NATURAL_ANGLE = -1.92;
-const HAND_BASE_SCALE = 0.64;
-const HAND_ANCHOR_X = 0.84;
-const HAND_ANCHOR_Y = 0.30;
+const HAND_BASE_SCALE = 0.56;
+const HAND_ANCHOR_X = 0.48;
+const HAND_ANCHOR_Y = 0.80;
 
 function lerpHexColor(c0: number, c1: number, t: number): number {
   const clamped = Math.max(0, Math.min(1, t));
