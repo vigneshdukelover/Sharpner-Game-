@@ -13,6 +13,7 @@ import { DeskSceneRenderer } from '../render/DeskSceneRenderer';
 import { HandRenderer } from '../render/HandRenderer';
 import { PageTurnOverlay } from '../render/PageTurnOverlay';
 import { SharpenerRenderer } from '../render/SharpenerRenderer';
+import { VfxBurstLayer } from '../render/VfxBurstLayer';
 import { FORCE_2X_COST, HudOverlay, SPEED_BOOST_COST } from '../ui/HudOverlay';
 import { IndexOverlay } from '../ui/IndexOverlay';
 import { ReportCardOverlay } from '../ui/ReportCardOverlay';
@@ -62,6 +63,7 @@ export class GameApp {
   private bookRenderer!: BookRenderer;
   private sharpenerRenderer!: SharpenerRenderer;
   private handRenderer!: HandRenderer;
+  private vfxBurst = new VfxBurstLayer();
   private pageTurnOverlay!: PageTurnOverlay;
   private flickController!: FlickController;
   private indexOverlay!: IndexOverlay;
@@ -214,6 +216,7 @@ export class GameApp {
       this.tutorialHint.root,
       this.sharpenerRenderer.root,
       this.handRenderer.root,
+      this.vfxBurst.root,
       this.pageTurnOverlay.root
     );
 
@@ -296,6 +299,7 @@ export class GameApp {
 
     this.rebuildPhysicsProps(level);
     this.bookRenderer.renderLevel(level);
+    this.vfxBurst.clear();
     this.resetCurrentAttempt();
   }
 
@@ -671,12 +675,19 @@ export class GameApp {
 
     if (this.floatingCalloutTimerMs > 0) {
       this.floatingCalloutTimerMs -= dtMs;
+      const elapsed = Math.max(0, 1200 - this.floatingCalloutTimerMs);
+      const popT = Math.min(1, elapsed / 180);
+      const popScale = 1 + (1 - popT) * (1 - popT) * 0.35;
+      this.floatingCallout.scale.set(popScale);
       this.floatingCallout.y -= (dtMs / 16.67) * 0.28;
       this.floatingCallout.alpha = Math.min(1, this.floatingCalloutTimerMs / 300);
       if (this.floatingCalloutTimerMs <= 0) {
         this.floatingCallout.visible = false;
       }
     }
+
+    this.vfxBurst.update(dtMs);
+    this.hudOverlay.updateJuice(dtMs);
 
     if (this.roundState === 'won') {
       this.autoAdvanceTimerMs -= dtMs;
@@ -697,7 +708,9 @@ export class GameApp {
         const imp = this.pendingFlickImpulse;
         this.pendingFlickImpulse = null;
         const pos = this.physics.sharpener.position;
+        const projLaunch = this.perspective.projectPoint(pos.x, pos.y);
         this.sharpenerRenderer.emitStrikeBurst(pos.x, pos.y, imp.angle);
+        this.vfxBurst.emitImpactPuff(projLaunch.x, projLaunch.y, 0xfef3c7, 8);
         this.physics.applyFingerFlick(imp.angle, imp.power, imp.spinBias, {
           forceMultiplier: imp.forceMultiplier,
           frictionScale: imp.frictionScale,
@@ -733,6 +746,8 @@ export class GameApp {
         this.sound.playPaperclipPickup();
         this.refreshHud();
         const clipPt = this.perspective.projectPoint(level.paperclip.x, level.paperclip.y);
+        this.vfxBurst.emitImpactPuff(clipPt.x, clipPt.y, 0xfbbf24, 12);
+        this.vfxBurst.emitCoinShower(clipPt.x, clipPt.y, 5);
         this.showCallout('BRASS CLIP +25 COINS', clipPt.x, clipPt.y - 24, 0x9b6e19);
       }
     }
@@ -795,9 +810,17 @@ export class GameApp {
 
       this.sound.playStamp(true);
       this.sound.playCoinClink();
+
+      const hitPt = this.perspective.projectPoint(state.x, state.y);
+      this.vfxBurst.emitIllustrationCelebrate(hitPt.x, hitPt.y, outcome.isBullseye);
+      this.vfxBurst.emitCoinShower(hitPt.x, hitPt.y, outcome.isBullseye ? 9 : 6);
+      this.hitStopMs = outcome.isBullseye ? 90 : 48;
+      this.shakeIntensity = outcome.isBullseye ? 8.5 : 5.5;
+
+      const starStr = '★'.repeat(stars) + '☆'.repeat(3 - stars);
       const title = outcome.isBullseye
-        ? `BULLSEYE! +${earnedPoints} PTS`
-        : `HIT ILLUSTRATION! +${earnedPoints} PTS`;
+        ? `${starStr}  BULLSEYE! +${earnedPoints} PTS`
+        : `${starStr}  ILLUSTRATION HIT! +${earnedPoints} PTS`;
       this.showStamp(title, `+${earnedCoins} Coins  •  Turning page...`, 0x2f6f4e);
       this.hudOverlay.updateTelemetry(this.flickController.getAimState(), this.roundState);
       this.autoAdvanceTimerMs = 980;
@@ -812,9 +835,14 @@ export class GameApp {
       this.progress.totalPoints = Math.max(0, this.progress.totalPoints - outcome.penaltyPoints);
       this.bookRenderer.highlightTextBlock(outcome.textBlock.id);
       this.sound.playTextPenalty();
+      const missPt = this.perspective.projectPoint(state.x, state.y);
+      this.vfxBurst.emitImpactPuff(missPt.x, missPt.y, 0xef4444, 14);
+      this.shakeIntensity = 5.5;
       this.persistProgress();
     } else if (outcome.kind === 'blank' && outcome.isNearMiss) {
       this.sound.playNearMiss();
+      const nearPt = this.perspective.projectPoint(state.x, state.y);
+      this.vfxBurst.emitImpactPuff(nearPt.x, nearPt.y, 0xfbbf24, 10);
     }
 
     this.refreshHud();

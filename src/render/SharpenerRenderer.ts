@@ -74,19 +74,22 @@ export class SharpenerRenderer {
     ctx.scale(scale, scale);
     ctx.translate(w * 0.5, h * 0.5);
 
-    const layers = [
-      { expand: 6, alpha: 0.12 },
-      { expand: 3, alpha: 0.19 },
-      { expand: 0, alpha: 0.27 },
-    ];
-    for (const layer of layers) {
-      const rw = VISUAL_W + layer.expand * 2;
-      const rh = VISUAL_H + layer.expand * 2;
-      ctx.fillStyle = `rgba(24, 15, 8, ${layer.alpha})`;
-      ctx.beginPath();
-      ctx.roundRect(-rw * 0.5, -rh * 0.5, rw, rh, 8 + layer.expand);
-      ctx.fill();
-    }
+    // Smooth radial-feathered contact shadow (eliminates stepped rings)
+    ctx.save();
+    ctx.filter = 'blur(4.5px)';
+    ctx.fillStyle = 'rgba(20, 12, 6, 0.42)';
+    ctx.beginPath();
+    ctx.roundRect(-VISUAL_W * 0.5 - 2, -VISUAL_H * 0.5 - 1, VISUAL_W + 4, VISUAL_H + 3, 9);
+    ctx.fill();
+    ctx.restore();
+
+    ctx.save();
+    ctx.filter = 'blur(1.5px)';
+    ctx.fillStyle = 'rgba(18, 10, 5, 0.34)';
+    ctx.beginPath();
+    ctx.roundRect(-VISUAL_W * 0.46, -VISUAL_H * 0.46, VISUAL_W * 0.92, VISUAL_H * 0.92, 7);
+    ctx.fill();
+    ctx.restore();
 
     return Texture.from(canvas);
   }
@@ -270,6 +273,16 @@ export class SharpenerRenderer {
     ctx.lineTo(chL + 2.1, chB - 0.4);
     ctx.stroke();
 
+    // Brushed stainless-steel micro-grain lines
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.22)';
+    ctx.lineWidth = 0.55;
+    for (let gy = chT + 3; gy < chB - 2; gy += 2.2) {
+      ctx.beginPath();
+      ctx.moveTo(chL + 3.2, gy);
+      ctx.lineTo(chR - 0.6, gy - 0.4);
+      ctx.stroke();
+    }
+
     // Diagonal metallic specular streak across steel blade
     ctx.strokeStyle = 'rgba(255, 255, 255, 0.94)';
     ctx.lineWidth = 1.6;
@@ -359,10 +372,14 @@ export class SharpenerRenderer {
 
     const fallY = state.outOfBounds ? state.fallProgress * 22 : 0;
     const fallTilt = state.outOfBounds ? state.fallProgress * 0.45 : 0;
+    const speedStretch = state.outOfBounds ? 0 : Math.min(0.065, state.speed * 0.0045);
 
     this.bodyContainer.position.set(proj.x, proj.y + fallY);
     this.bodyContainer.rotation = state.angle + BOOK_TILT_RAD + fallTilt;
-    this.bodyContainer.scale.set(proj.scaleX * scaleFactor, proj.scaleY * scaleFactor);
+    this.bodyContainer.scale.set(
+      proj.scaleX * scaleFactor * (1 - speedStretch * 0.45),
+      proj.scaleY * scaleFactor * (1 + speedStretch)
+    );
     this.bodyContainer.alpha = state.outOfBounds
       ? Math.max(0.2, 1 - state.fallProgress * 0.75)
       : 1;

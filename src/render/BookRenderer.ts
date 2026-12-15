@@ -509,32 +509,32 @@ export class BookRenderer {
 
     const footerTextPos = this.perspective.projectPoint(spineX, FOOTER_LAUNCH_Y - 10);
     const footerShadow = new Text({
-      text: 'FOOTER AREA',
+      text: 'LAUNCH LINE',
       style: {
-        fontFamily: '"Trebuchet MS", "Segoe UI", sans-serif',
-        fontSize: 14,
-        fontWeight: '800',
-        letterSpacing: 0.9,
-        fill: 0x0e1118,
+        fontFamily: 'Georgia, "Times New Roman", serif',
+        fontSize: 12,
+        fontWeight: '700',
+        letterSpacing: 1.8,
+        fill: 0xfef2f2,
       },
     });
-    footerShadow.alpha = 0.72;
+    footerShadow.alpha = 0.65;
     footerShadow.anchor.set(0.5, 1);
-    footerShadow.position.set(footerTextPos.x, footerTextPos.y + 1.5);
+    footerShadow.position.set(footerTextPos.x, footerTextPos.y + 1);
     footerShadow.scale.set(footerTextPos.scaleX, footerTextPos.scaleY);
     footerShadow.rotation = BOOK_TILT_RAD;
 
     const footerLabel = new Text({
-      text: 'FOOTER AREA',
+      text: 'LAUNCH LINE',
       style: {
-        fontFamily: '"Trebuchet MS", "Segoe UI", sans-serif',
-        fontSize: 14,
-        fontWeight: '800',
-        letterSpacing: 0.9,
-        fill: 0xffffff,
-        stroke: { color: 0x161920, width: 3.2 },
+        fontFamily: 'Georgia, "Times New Roman", serif',
+        fontSize: 12,
+        fontWeight: '700',
+        letterSpacing: 1.8,
+        fill: 0x991b1b,
       },
     });
+    footerLabel.alpha = 0.85;
     footerLabel.anchor.set(0.5, 1);
     footerLabel.position.set(footerTextPos.x, footerTextPos.y);
     footerLabel.scale.set(footerTextPos.scaleX, footerTextPos.scaleY);

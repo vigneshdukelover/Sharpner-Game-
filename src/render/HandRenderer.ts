@@ -36,17 +36,22 @@ export class FlickFingerPhysics {
   tensionVel = 0;
   releasePos = 0;
   releaseVel = 0;
+  pipLag = 0;
+  dipLag = 0;
+  tremorPhase = 0;
   isReleasing = false;
 
   private readonly tensionOmega = 26;
   private readonly tensionZeta = 0.88;
-  private readonly releaseOmega = 34;
-  private readonly releaseZeta = 0.42;
+  private readonly releaseOmega = 36;
+  private readonly releaseZeta = 0.38;
 
   triggerSnap(): void {
     this.isReleasing = true;
-    this.releasePos = -Math.max(0.25, this.springTension * 0.65);
-    this.releaseVel = 34;
+    this.releasePos = -Math.max(0.28, this.springTension * 0.7);
+    this.releaseVel = 38;
+    this.pipLag = this.releasePos;
+    this.dipLag = this.releasePos;
     this.springTension = 0;
     this.tensionVel = 0;
   }
@@ -55,12 +60,15 @@ export class FlickFingerPhysics {
     this.isReleasing = false;
     this.releasePos = 0;
     this.releaseVel = 0;
+    this.pipLag = 0;
+    this.dipLag = 0;
   }
 
   step(targetTension: number, dtMs: number): void {
     const dtTotal = Math.min(0.05, Math.max(0, dtMs / 1000));
     const substeps = dtTotal > 0.015 ? 2 : 1;
     const dt = dtTotal / substeps;
+    this.tremorPhase += dtTotal * 52;
 
     for (let i = 0; i < substeps; i++) {
       // Pull tension spring-damper
@@ -70,19 +78,27 @@ export class FlickFingerPhysics {
       this.tensionVel += tAccel * dt;
       this.springTension = Math.max(0, Math.min(1.2, this.springTension + this.tensionVel * dt));
 
-      // Release whip & damped harmonic recoil toward resting extended pose (1.0)
+      // Release whip & damped harmonic recoil with distal joint phase-lag
       if (this.isReleasing) {
         const rAccel =
           this.releaseOmega * this.releaseOmega * (1 - this.releasePos) -
           2 * this.releaseZeta * this.releaseOmega * this.releaseVel;
         this.releaseVel += rAccel * dt;
         this.releasePos += this.releaseVel * dt;
+        this.pipLag += (this.releasePos - this.pipLag) * Math.min(1, dt * 28);
+        this.dipLag += (this.pipLag - this.dipLag) * Math.min(1, dt * 24);
       }
     }
   }
 
   get contactLiftPx(): number {
     return this.isReleasing ? Math.max(0, 1 - Math.abs(this.releasePos)) * 5 : this.springTension * 6.5;
+  }
+
+  get highTensionTremorPx(): number {
+    if (this.isReleasing || this.springTension < 0.72) return 0;
+    const strength = (this.springTension - 0.72) / 0.48;
+    return Math.sin(this.tremorPhase) * 1.15 * strength;
   }
 }
 
@@ -274,7 +290,9 @@ export class HandRenderer {
     };
 
     if (isShadow) {
-      ctx.fillStyle = 'rgba(24, 15, 9, 0.9)';
+      ctx.save();
+      ctx.filter = 'blur(4px)';
+      ctx.fillStyle = 'rgba(20, 12, 7, 0.72)';
       drawForearmPalmPath();
       ctx.fill();
 
@@ -292,16 +310,18 @@ export class HandRenderer {
         ctx.fill();
         ctx.restore();
       }
+      ctx.restore();
       return Texture.from(canvas);
     }
 
-    // 1. Warm subsurface forearm, wrist & palm skin gradient
+    // 1. Soft subsurface forearm, wrist & palm skin gradient (no harsh cartoon outline)
     drawForearmPalmPath();
-    const palmGrad = ctx.createLinearGradient(-170, -48, 26, 54);
-    palmGrad.addColorStop(0, '#dda482');
-    palmGrad.addColorStop(0.45, '#f2c8aa');
-    palmGrad.addColorStop(0.82, '#d89b77');
-    palmGrad.addColorStop(1, '#b97a57');
+    const palmGrad = ctx.createLinearGradient(-185, -48, 26, 54);
+    palmGrad.addColorStop(0, '#d99c79');
+    palmGrad.addColorStop(0.35, '#eec1a2');
+    palmGrad.addColorStop(0.65, '#f6d5bc');
+    palmGrad.addColorStop(0.88, '#d99873');
+    palmGrad.addColorStop(1, '#ae6b4a');
     ctx.fillStyle = palmGrad;
     ctx.fill();
 
@@ -309,52 +329,75 @@ export class HandRenderer {
     drawForearmPalmPath();
     ctx.clip();
 
-    // Fleshy thenar thumb cushion & dorsal metacarpal catchlights
-    const thenarGlow = ctx.createRadialGradient(-18, -20, 4, -18, -16, 48);
-    thenarGlow.addColorStop(0, 'rgba(255, 224, 200, 0.72)');
-    thenarGlow.addColorStop(0.65, 'rgba(242, 200, 170, 0.25)');
-    thenarGlow.addColorStop(1, 'rgba(242, 200, 170, 0)');
+    // Fleshy thenar thumb cushion & dorsal metacarpal warm subsurface scattering
+    const thenarGlow = ctx.createRadialGradient(-20, -18, 4, -18, -14, 54);
+    thenarGlow.addColorStop(0, 'rgba(255, 232, 212, 0.8)');
+    thenarGlow.addColorStop(0.55, 'rgba(244, 198, 168, 0.35)');
+    thenarGlow.addColorStop(1, 'rgba(244, 198, 168, 0)');
     ctx.fillStyle = thenarGlow;
-    ctx.fillRect(-100, -56, 140, 112);
+    ctx.fillRect(-105, -56, 145, 112);
 
-    // Lower ulnar / forearm warm shadow (#995c3c)
-    const ulnarShade = ctx.createLinearGradient(0, 14, 0, 56);
-    ulnarShade.addColorStop(0, 'rgba(153, 92, 60, 0)');
-    ulnarShade.addColorStop(1, 'rgba(153, 92, 60, 0.65)');
+    // Subtle rosy-peach capillary flush on dorsal knuckles & palm heel
+    const flushGlow = ctx.createRadialGradient(12, 4, 2, 10, 4, 34);
+    flushGlow.addColorStop(0, 'rgba(226, 122, 96, 0.22)');
+    flushGlow.addColorStop(1, 'rgba(226, 122, 96, 0)');
+    ctx.fillStyle = flushGlow;
+    ctx.fillRect(-40, -40, 80, 90);
+
+    // Lower ulnar / forearm warm shadow (#8e4f33)
+    const ulnarShade = ctx.createLinearGradient(0, 10, 0, 56);
+    ulnarShade.addColorStop(0, 'rgba(142, 79, 51, 0)');
+    ulnarShade.addColorStop(1, 'rgba(142, 79, 51, 0.62)');
     ctx.fillStyle = ulnarShade;
-    ctx.fillRect(-312, 12, 355, 48);
+    ctx.fillRect(-312, 10, 355, 50);
 
-    // Subtle palmar creases, knuckle dimples & wrist folds
-    ctx.strokeStyle = 'rgba(135, 76, 46, 0.26)';
-    ctx.lineWidth = 1.5;
+    // Subtle dorsal tendon ridges & natural wrist creases
+    ctx.strokeStyle = 'rgba(255, 235, 218, 0.32)';
+    ctx.lineWidth = 2.4;
+    ctx.beginPath();
+    ctx.moveTo(-78, -14);
+    ctx.quadraticCurveTo(-32, -16, 10, -11);
+    ctx.moveTo(-76, 4);
+    ctx.quadraticCurveTo(-30, 3, 12, 6);
+    ctx.stroke();
+
+    ctx.strokeStyle = 'rgba(135, 76, 46, 0.22)';
+    ctx.lineWidth = 1.3;
     ctx.beginPath();
     ctx.moveTo(-98, -26);
     ctx.quadraticCurveTo(-93, 4, -96, 32);
     ctx.moveTo(-107, -22);
     ctx.quadraticCurveTo(-103, 5, -105, 28);
-    // Palmar life/thenar crease
     ctx.moveTo(-26, -24);
     ctx.quadraticCurveTo(-2, -10, 8, 22);
     ctx.stroke();
 
-    // Soft knuckle dimples along dorsal ridge
+    // Soft knuckle dimples & micro-creases along dorsal ridge
     for (const ky of [-14, 3, 20, 36]) {
-      const dimple = ctx.createRadialGradient(18, ky, 0.5, 18, ky, 7);
-      dimple.addColorStop(0, 'rgba(185, 122, 87, 0.34)');
-      dimple.addColorStop(1, 'rgba(185, 122, 87, 0)');
+      const dimple = ctx.createRadialGradient(17, ky, 0.5, 17, ky, 8);
+      dimple.addColorStop(0, 'rgba(194, 114, 84, 0.32)');
+      dimple.addColorStop(1, 'rgba(194, 114, 84, 0)');
       ctx.fillStyle = dimple;
       ctx.beginPath();
-      ctx.arc(18, ky, 7, 0, Math.PI * 2);
+      ctx.arc(17, ky, 8, 0, Math.PI * 2);
       ctx.fill();
     }
+
+    // Soft forearm edge fade-out at far wrist end so it blends naturally off-screen
+    const wristFade = ctx.createLinearGradient(-310, 0, -235, 0);
+    wristFade.addColorStop(0, 'rgba(18, 14, 12, 0.42)');
+    wristFade.addColorStop(1, 'rgba(18, 14, 12, 0)');
+    ctx.fillStyle = wristFade;
+    ctx.fillRect(-312, -55, 85, 112);
     ctx.restore();
 
-    ctx.strokeStyle = 'rgba(116, 66, 40, 0.5)';
-    ctx.lineWidth = 1.7;
+    // Soft feathered rim instead of dark cartoon border
+    ctx.strokeStyle = 'rgba(138, 82, 54, 0.24)';
+    ctx.lineWidth = 1.1;
     drawForearmPalmPath();
     ctx.stroke();
 
-    // 2. Curled lower fingers (pinky, ring, middle) tucked cleanly under palm
+    // 2. Curled lower fingers (pinky, ring, middle) with soft inter-finger ambient occlusion
     const fingers = [
       { x: -4, y: 34, len: 36, thick: 19.5, rot: 0.16 },
       { x: 2, y: 18, len: 38, thick: 20.5, rot: 0.08 },
@@ -365,25 +408,33 @@ export class HandRenderer {
       ctx.translate(f.x, f.y);
       ctx.rotate(f.rot);
 
+      // Soft cast shadow onto finger below
+      ctx.fillStyle = 'rgba(72, 36, 18, 0.24)';
+      ctx.beginPath();
+      ctx.roundRect(1, -f.thick * 0.42 + 2.5, f.len, f.thick, f.thick * 0.5);
+      ctx.fill();
+
       const fGrad = ctx.createLinearGradient(0, -f.thick * 0.5, 0, f.thick * 0.5);
-      fGrad.addColorStop(0, '#eab998');
-      fGrad.addColorStop(0.5, '#d69974');
-      fGrad.addColorStop(1, '#995c3c');
+      fGrad.addColorStop(0, '#f2c7a7');
+      fGrad.addColorStop(0.48, '#dc9d78');
+      fGrad.addColorStop(1, '#9d5d3d');
       ctx.fillStyle = fGrad;
       ctx.beginPath();
       ctx.roundRect(0, -f.thick * 0.5, f.len, f.thick, f.thick * 0.5);
       ctx.fill();
 
-      // Crevice fold & knuckle line
-      ctx.strokeStyle = 'rgba(128, 70, 42, 0.45)';
-      ctx.lineWidth = 1.35;
+      // Double knuckle skin-fold arcs
+      ctx.strokeStyle = 'rgba(132, 72, 44, 0.34)';
+      ctx.lineWidth = 1.1;
       ctx.beginPath();
-      ctx.moveTo(f.len * 0.52, -f.thick * 0.34);
-      ctx.lineTo(f.len * 0.52, f.thick * 0.34);
+      ctx.moveTo(f.len * 0.5, -f.thick * 0.32);
+      ctx.quadraticCurveTo(f.len * 0.53, 0, f.len * 0.5, f.thick * 0.32);
+      ctx.moveTo(f.len * 0.56, -f.thick * 0.28);
+      ctx.quadraticCurveTo(f.len * 0.59, 0, f.len * 0.56, f.thick * 0.28);
       ctx.stroke();
 
-      ctx.strokeStyle = 'rgba(116, 66, 40, 0.48)';
-      ctx.lineWidth = 1.35;
+      ctx.strokeStyle = 'rgba(138, 82, 54, 0.22)';
+      ctx.lineWidth = 1.0;
       ctx.beginPath();
       ctx.roundRect(0, -f.thick * 0.5, f.len, f.thick, f.thick * 0.5);
       ctx.stroke();
@@ -415,16 +466,19 @@ export class HandRenderer {
     };
 
     if (isShadow) {
-      ctx.fillStyle = 'rgba(24, 15, 9, 0.9)';
+      ctx.save();
+      ctx.filter = 'blur(3.5px)';
+      ctx.fillStyle = 'rgba(20, 12, 7, 0.7)';
       drawThumbPath();
       ctx.fill();
+      ctx.restore();
       return Texture.from(canvas);
     }
 
     const grad = ctx.createLinearGradient(0, -24, 64, 16);
-    grad.addColorStop(0, '#f2c8aa');
-    grad.addColorStop(0.55, '#dda482');
-    grad.addColorStop(1, '#b97a57');
+    grad.addColorStop(0, '#f5cfb3');
+    grad.addColorStop(0.52, '#e2a682');
+    grad.addColorStop(1, '#bc7a57');
     ctx.fillStyle = grad;
     drawThumbPath();
     ctx.fill();
@@ -433,43 +487,54 @@ export class HandRenderer {
     drawThumbPath();
     ctx.clip();
     const highlight = ctx.createRadialGradient(28, -12, 3, 28, -9, 32);
-    highlight.addColorStop(0, 'rgba(255, 228, 206, 0.78)');
-    highlight.addColorStop(1, 'rgba(255, 228, 206, 0)');
+    highlight.addColorStop(0, 'rgba(255, 232, 214, 0.82)');
+    highlight.addColorStop(1, 'rgba(255, 232, 214, 0)');
     ctx.fillStyle = highlight;
     ctx.fillRect(-18, -28, 100, 48);
 
-    // Thumb IP crease
-    ctx.strokeStyle = 'rgba(138, 80, 50, 0.44)';
-    ctx.lineWidth = 1.4;
+    // Thumb IP skin creases
+    ctx.strokeStyle = 'rgba(138, 80, 50, 0.34)';
+    ctx.lineWidth = 1.2;
     ctx.beginPath();
     ctx.moveTo(40, -16);
     ctx.quadraticCurveTo(38, -6, 36, 2);
+    ctx.moveTo(44, -15);
+    ctx.quadraticCurveTo(42, -6, 40, 2);
     ctx.stroke();
     ctx.restore();
 
-    ctx.strokeStyle = 'rgba(116, 66, 40, 0.52)';
-    ctx.lineWidth = 1.5;
+    ctx.strokeStyle = 'rgba(138, 82, 54, 0.24)';
+    ctx.lineWidth = 1.0;
     drawThumbPath();
     ctx.stroke();
 
-    // Curved thumbnail with ivory sheen
+    // Realistic thumbnail with rosy nail bed, lunula & soft cuticle
     ctx.save();
     ctx.translate(63, 2);
     ctx.rotate(0.4);
     const nailGrad = ctx.createLinearGradient(-8, -5, 8, 5);
-    nailGrad.addColorStop(0, '#f2d0be');
-    nailGrad.addColorStop(0.5, '#faebe2');
+    nailGrad.addColorStop(0, '#eab0a0');
+    nailGrad.addColorStop(0.42, '#f5d2c5');
+    nailGrad.addColorStop(0.84, '#fbf2eb');
     nailGrad.addColorStop(1, '#ffffff');
     ctx.fillStyle = nailGrad;
     ctx.beginPath();
-    ctx.ellipse(0, 0, 8.8, 5.5, 0, 0, Math.PI * 2);
+    ctx.roundRect(-8.5, -5.2, 17, 10.4, 4.5);
     ctx.fill();
-    ctx.strokeStyle = 'rgba(156, 98, 70, 0.55)';
-    ctx.lineWidth = 1.1;
+    // Pale lunula half-moon
+    ctx.fillStyle = 'rgba(255, 248, 242, 0.65)';
+    ctx.beginPath();
+    ctx.ellipse(-5.2, 0, 2.5, 3.6, 0, 0, Math.PI * 2);
+    ctx.fill();
+    // Cuticle rim
+    ctx.strokeStyle = 'rgba(166, 100, 74, 0.38)';
+    ctx.lineWidth = 0.9;
+    ctx.beginPath();
+    ctx.roundRect(-8.5, -5.2, 17, 10.4, 4.5);
     ctx.stroke();
     ctx.fillStyle = 'rgba(255, 255, 255, 0.72)';
     ctx.beginPath();
-    ctx.ellipse(1.8, -1.6, 3.6, 1.4, 0, 0, Math.PI * 2);
+    ctx.ellipse(2.2, -1.7, 3.6, 1.3, 0, 0, Math.PI * 2);
     ctx.fill();
     ctx.restore();
 
@@ -503,60 +568,88 @@ export class HandRenderer {
     };
 
     if (isShadow) {
-      ctx.fillStyle = 'rgba(24, 15, 9, 0.9)';
+      ctx.save();
+      ctx.filter = 'blur(3.5px)';
+      ctx.fillStyle = 'rgba(20, 12, 7, 0.7)';
       drawCapsule();
       ctx.fill();
+      ctx.restore();
       return Texture.from(canvas);
     }
 
     const grad = ctx.createLinearGradient(0, -r0, 0, r0);
-    grad.addColorStop(0, '#f2c8aa');
-    grad.addColorStop(0.52, '#dda482');
-    grad.addColorStop(1, '#b97a57');
+    grad.addColorStop(0, '#f6d2b8');
+    grad.addColorStop(0.48, '#e1a480');
+    grad.addColorStop(1, '#b77452');
     ctx.fillStyle = grad;
     drawCapsule();
     ctx.fill();
 
+    ctx.save();
+    drawCapsule();
+    ctx.clip();
+
+    // Warm rosy subsurface flush near joint/tip
+    const warmFlush = ctx.createRadialGradient(len * 0.75, 0, 1, len * 0.75, 0, r0 * 1.4);
+    warmFlush.addColorStop(0, 'rgba(224, 118, 92, 0.22)');
+    warmFlush.addColorStop(1, 'rgba(224, 118, 92, 0)');
+    ctx.fillStyle = warmFlush;
+    ctx.fillRect(-r0, -r0, len + r0 * 2, r0 * 2);
+
     // Upper ridge catchlight
-    const sheen = ctx.createLinearGradient(2, -r0 + 2, len - 2, 0);
-    sheen.addColorStop(0, 'rgba(255, 234, 218, 0.52)');
-    sheen.addColorStop(1, 'rgba(255, 234, 218, 0.14)');
+    const sheen = ctx.createLinearGradient(2, -r0 + 1.5, len - 2, 0);
+    sheen.addColorStop(0, 'rgba(255, 238, 222, 0.55)');
+    sheen.addColorStop(1, 'rgba(255, 238, 222, 0.16)');
     ctx.fillStyle = sheen;
     ctx.beginPath();
-    ctx.roundRect(2, -r0 + 2, Math.max(4, len - 4), r0 * 0.62, 4);
+    ctx.roundRect(2, -r0 + 1.5, Math.max(4, len - 4), r0 * 0.58, 4);
     ctx.fill();
 
-    // Knuckle crease at joint origin
-    ctx.strokeStyle = 'rgba(135, 76, 46, 0.4)';
-    ctx.lineWidth = 1.25;
+    // Realistic triple knuckle crease lines at joint origin
+    ctx.strokeStyle = 'rgba(138, 78, 48, 0.28)';
+    ctx.lineWidth = 1.05;
     ctx.beginPath();
-    ctx.moveTo(0, -r0 * 0.58);
-    ctx.lineTo(0, r0 * 0.58);
+    ctx.moveTo(-1.5, -r0 * 0.52);
+    ctx.quadraticCurveTo(0.5, 0, -1.5, r0 * 0.52);
+    ctx.moveTo(2.0, -r0 * 0.48);
+    ctx.quadraticCurveTo(3.8, 0, 2.0, r0 * 0.48);
     ctx.stroke();
+    ctx.restore();
 
-    ctx.strokeStyle = 'rgba(116, 66, 40, 0.5)';
-    ctx.lineWidth = 1.35;
+    // Soft skin rim (no dark cartoon border!)
+    ctx.strokeStyle = 'rgba(138, 82, 54, 0.18)';
+    ctx.lineWidth = 0.9;
     drawCapsule();
     ctx.stroke();
 
     if (hasNail) {
-      const nailX = len - 1.8;
-      const nailY = -0.5;
+      const nailX = len - 2.2;
+      const nailY = -0.4;
       const nailGrad = ctx.createLinearGradient(nailX - 7, nailY - 4, nailX + 7, nailY + 4);
-      nailGrad.addColorStop(0, '#f2d0be');
-      nailGrad.addColorStop(0.45, '#faebe2');
+      nailGrad.addColorStop(0, '#eab0a0');
+      nailGrad.addColorStop(0.45, '#f5d2c5');
+      nailGrad.addColorStop(0.84, '#fbf2eb');
       nailGrad.addColorStop(1, '#ffffff');
       ctx.fillStyle = nailGrad;
       ctx.beginPath();
-      ctx.ellipse(nailX, nailY, 7.0, 4.7, 0, 0, Math.PI * 2);
+      ctx.roundRect(nailX - 7.0, nailY - 4.5, 14.2, 9.0, 4.0);
       ctx.fill();
-      ctx.strokeStyle = 'rgba(156, 98, 70, 0.52)';
-      ctx.lineWidth = 1.0;
+
+      // Half-moon lunula
+      ctx.fillStyle = 'rgba(255, 248, 242, 0.65)';
+      ctx.beginPath();
+      ctx.ellipse(nailX - 4.2, nailY, 2.1, 3.0, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.strokeStyle = 'rgba(166, 100, 74, 0.36)';
+      ctx.lineWidth = 0.85;
+      ctx.beginPath();
+      ctx.roundRect(nailX - 7.0, nailY - 4.5, 14.2, 9.0, 4.0);
       ctx.stroke();
 
-      ctx.fillStyle = 'rgba(255, 255, 255, 0.75)';
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.78)';
       ctx.beginPath();
-      ctx.ellipse(nailX + 1.4, nailY - 1.5, 3.1, 1.3, 0, 0, Math.PI * 2);
+      ctx.ellipse(nailX + 1.8, nailY - 1.5, 3.2, 1.2, 0, 0, Math.PI * 2);
       ctx.fill();
     }
 
@@ -892,14 +985,15 @@ export class HandRenderer {
     const clampedBias = Math.max(-0.28, Math.min(0.28, wristDiff * 0.35));
     const handAngle = projAimAngle + clampedBias;
 
+    const tremor = this.fingerPhysics.highTensionTremorPx;
     const offsetBack = isRepositioning
       ? 78
       : releasing
         ? 68 - Math.min(1.1, Math.max(-0.4, releasePos)) * 14
         : 62 + tension * 15;
 
-    const hx = sx - Math.cos(projAimAngle) * offsetBack;
-    const hy = sy - Math.sin(projAimAngle) * offsetBack;
+    const hx = sx - Math.cos(projAimAngle) * offsetBack + tremor * 0.7;
+    const hy = sy - Math.sin(projAimAngle) * offsetBack - tremor * 0.5;
 
     this.handRig.position.set(hx, hy);
     this.handRig.rotation = handAngle;
@@ -927,11 +1021,11 @@ export class HandRenderer {
     this.thumbShadowSprite.position.set(thumbX, thumbY);
     this.thumbShadowSprite.rotation = thumbRot;
 
-    // 3-segment Index Finger kinematics (MCP -> PIP -> DIP)
+    // 3-segment Index Finger kinematics (MCP -> PIP -> DIP) with whip phase-lag
     const mcpX = 9;
     const mcpY = -4;
-    const proxLen = 30;
-    const midLen = 22;
+    const proxLen = 28;
+    const midLen = 20;
 
     // Keep finger aligned behind sharpener relative to local hand frame
     const localAimCorrection = -clampedBias;
@@ -941,19 +1035,21 @@ export class HandRenderer {
     let dipRel: number;
 
     if (isRepositioning) {
-      // Relaxed cradle poise beside the vertical sharpener along FOOTER AREA
+      // Relaxed cradle poise beside the vertical sharpener along Launch Track
       mcpAngle = localAimCorrection + 0.34;
       pipRel = -0.68;
       dipRel = -0.45;
     } else if (releasing) {
-      // Ballistic whip toward straight extended (+X) with damped harmonic overshoot
-      const s = releasePos; // ~ -0.4 -> +1.15 -> 1.0
-      mcpAngle = localAimCorrection + (1 - s) * 0.58 - s * 0.04;
-      pipRel = (1 - s) * -1.35 + s * 0.06;
-      dipRel = (1 - s) * -0.95 + s * 0.05;
+      // Ballistic whip toward straight extended (+X) with distal joint lag
+      const sMcp = releasePos;
+      const sPip = this.fingerPhysics.pipLag;
+      const sDip = this.fingerPhysics.dipLag;
+      mcpAngle = localAimCorrection + (1 - sMcp) * 0.58 - sMcp * 0.04;
+      pipRel = (1 - sPip) * -1.35 + sPip * 0.06;
+      dipRel = (1 - sDip) * -0.95 + sDip * 0.05;
     } else {
-      // Elastic progressive curl under load toward thumb pad
-      mcpAngle = localAimCorrection + 0.48 + tension * 0.34;
+      // Elastic progressive curl under load toward thumb pad + micro-tremor
+      mcpAngle = localAimCorrection + 0.48 + tension * 0.34 + tremor * 0.015;
       pipRel = -1.25 - tension * 0.42;
       dipRel = -0.78 - tension * 0.32;
     }
@@ -966,12 +1062,21 @@ export class HandRenderer {
     const dipY = pipY + Math.sin(midWorld) * midLen;
     const distWorld = midWorld + dipRel;
 
+    // Subtle pad compression under tension, elastic stretch on release whip
+    const distScaleX = releasing
+      ? (1 / HAND_HI_DPI) * 1.07
+      : (1 / HAND_HI_DPI) * (1 - tension * 0.04);
+    const distScaleY = releasing
+      ? (1 / HAND_HI_DPI) * 0.94
+      : (1 / HAND_HI_DPI) * (1 + tension * 0.05);
+
     this.proxFingerSprite.position.set(mcpX, mcpY);
     this.proxFingerSprite.rotation = mcpAngle;
     this.midFingerSprite.position.set(pipX, pipY);
     this.midFingerSprite.rotation = midWorld;
     this.distFingerSprite.position.set(dipX, dipY);
     this.distFingerSprite.rotation = distWorld;
+    this.distFingerSprite.scale.set(distScaleX, distScaleY);
 
     this.proxShadowSprite.position.set(mcpX, mcpY);
     this.proxShadowSprite.rotation = mcpAngle;

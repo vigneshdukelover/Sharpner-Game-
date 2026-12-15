@@ -140,14 +140,15 @@ Verified post-Wave 1–2 outputs (`npm run build:*`, 11 files per portal dir):
 
 3. **Layer 3 — `SharpenerRenderer` (`src/render/SharpenerRenderer.ts`)**:
    - Child order: `trailLayer` → `shadowSprite` → `bodyContainer` (**zero yellow dotted halo**; `setLaunchHaloVisible` retained only as an empty no-op).
-   - `42x62` (`VISUAL_W = 42, VISUAL_H = 62`) `3x` high-DPI offscreen Canvas2D **vertical portrait** sprite centered on the `32x48` physics body: extruded amber 3D bevels (`#d48d0e -> #935504 -> #683802`), glossy top face (`#ffe978 -> #f6bd21 -> #d88c0c`), concave side finger grips, vertical recessed brushed steel blade channel (`#f3f7fb -> #8e98a6`) + dark cutting slit + countersunk slotted screw, and shaded circular pencil-entry bore at `+Y`.
-   - `update(state, dtMs)` projects position, scale (`proj.scaleX` / `proj.scaleY`), tilt (`state.angle + BOOK_TILT_RAD`), directional contact shadow, `emitStrikeBurst`, and paper dust (`state.speed > 3.2`) via `BookPerspective`.
+   - `42x62` (`VISUAL_W = 42, VISUAL_H = 62`) `3x` high-DPI offscreen Canvas2D **vertical portrait** sprite centered on the `32x48` physics body: extruded amber 3D bevels, brushed stainless steel blade with micro-grain lines, countersunk slotted screw, shaded pencil-entry bore, and soft blurred contact shadow (`blur(4.5px)`).
+   - `update(state, dtMs)` projects position, velocity squash-and-stretch (`speedStretch`), tilt (`state.angle + BOOK_TILT_RAD`), directional contact shadow, `emitStrikeBurst`, and paper dust (`state.speed > 3.2`) via `BookPerspective`.
 
-4. **Layer 4 — `HandRenderer` (`src/render/HandRenderer.ts`) & `PageTurnOverlay` (`src/render/PageTurnOverlay.ts`)**:
+4. **Layer 4 — `HandRenderer`, `VfxBurstLayer` & `PageTurnOverlay` (`src/render/*`)**:
    - **`HandRenderer`**: Child order `guideGfx` → `rippleGfx` → `shadowRig` → `handRig` → `gaugeBadge`.
-     - Full ergonomic bottom-right `2x` Canvas2D right hand (`WRIST_NATURAL_ANGLE = -1.92`, `scale: 1.06`, `offsetBack = 62 + tension * 15` / `68 - releasePos * 14`, biased wrist slant): warm subsurface palm/thenar shading, tucked lower fingers, counter-bracing thumb + nail, relaxed cradle poise during `'reposition'`, and a **3-segment articulated Index Finger (`MCP -> PIP -> DIP`)** driven by **`FlickFingerPhysics`** (second-order spring-damper solver: pull tension `omega = 26, zeta = 0.88`, `contactLiftPx` shadow lift; release whip & harmonic recoil `omega = 34, zeta = 0.42`, retracting over `450ms`).
-     - **Curved Segmented Force & Angle Gauge**: Projected via `BookPerspective`, with every `.arc()` routed through `strokeArc()` (`.moveTo()` first). Centered at `gaugeCx = clamp(sx, 140, 1140)`, `gaugeCy = max(175, sy - 72)` (`arcRadius = 104`, `bandWidth = 22`, spanning `-0.82*PI` to `-0.18*PI`) with dark chocolate-charcoal housing (`#241c14`), gradient sweep (`#e85226 -> #f5a623 -> #4ade58`), radial ticks, sculpted 3D bright green chevron (`#68ff4d`), and nested `134x48` dark pill (`0x1f2421`, `alpha: 0.94`, `0xd9b15f` border) showing Force tier and signed `Angle: X°` (`[-180, 180]`, matching `FlickController`).
-   - **`PageTurnOverlay`**: `520ms` cubic ease-in-out turning leaf sweeping `theta` `0 -> PI` across `BOOK_BOUNDS`, with `setBookPerspective(p)` projecting turning-leaf corners, cast shadow, and spine-fold curl bar onto the tilted curved spread; calls `onMidpoint()` at `t >= 0.5` and `onComplete()` at `rawT >= 1`.
+     - Soft-edged anatomical `2x` Canvas2D right hand (`WRIST_NATURAL_ANGLE = -1.92`, zero harsh cartoon outlines) with dorsal tendon ridges, subsurface skin shading, lunula fingernails, blurred drop shadow, high-tension micro-tremor (`highTensionTremorPx`), and **3-segment articulated Index Finger (`MCP -> PIP -> DIP`)** driven by **`FlickFingerPhysics`** (`pipLag` / `dipLag` ballistic whip).
+     - **Curved Segmented Force & Angle Gauge**: Projected via `BookPerspective`, with every `.arc()` routed through `strokeArc()`.
+   - **`VfxBurstLayer` (`src/render/VfxBurstLayer.ts`)**: Pooled confetti/starburst particles, golden coin arcs to HUD, expanding ink rings, and impact dust puffs.
+   - **`PageTurnOverlay`**: `520ms` cubic ease-in-out turning leaf sweeping `theta` `0 -> PI` across `BOOK_BOUNDS`.
 
 5. **Layer 5 — UI & Modals (`src/ui/*`)**:
    - **`HudOverlay` (`layout(metrics)`)**:

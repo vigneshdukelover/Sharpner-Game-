@@ -10,10 +10,10 @@ const PILL_HEIGHT = 34;
 const PILL_RADIUS = 10;
 const PILL_X = 1100;
 
-const FROSTED_FILL = 0x181c23;
-const FROSTED_ALPHA = 0.88;
+const FROSTED_FILL = 0x141923;
+const FROSTED_ALPHA = 0.92;
 const SUBTLE_BORDER = 0xffffff;
-const SUBTLE_BORDER_ALPHA = 0.18;
+const SUBTLE_BORDER_ALPHA = 0.22;
 
 const TEXT_SHADOW = {
   color: 0x000000,
@@ -97,6 +97,15 @@ export class HudOverlay {
   private telemetryText!: Text;
   private streakText!: Text;
   private timerText!: Text;
+
+  private targetPoints = 0;
+  private displayedPoints = 0;
+  private targetCoins = 0;
+  private displayedCoins = 0;
+  private currentStreak = 0;
+  private pulseTime = 0;
+  private scorePop = 0;
+  private coinPop = 0;
 
   constructor(private readonly actions: HudActions) {
     this.root.addChild(
@@ -288,10 +297,36 @@ export class HudOverlay {
 
   updateState(snap: HudSnapshot): void {
     this.levelText.text = `Level ${snap.levelNumber} / ${snap.totalLevels}`;
-    this.pointsText.text = `Points: ${snap.points.toLocaleString()}`;
+    if (snap.points > this.targetPoints) {
+      this.scorePop = 1;
+    }
+    if (snap.coins > this.targetCoins) {
+      this.coinPop = 1;
+    }
+    this.targetPoints = snap.points;
+    this.targetCoins = snap.coins;
+    if (this.displayedPoints === 0 && snap.points > 0) {
+      this.displayedPoints = snap.points;
+    }
+    if (this.displayedCoins === 0 && snap.coins > 0) {
+      this.displayedCoins = snap.coins;
+    }
+
+    this.pointsText.text = `Points: ${Math.round(this.displayedPoints).toLocaleString()}`;
     this.livesText.text = `Lives: ${snap.lives}`;
-    this.coinsText.text = `Coin: ${snap.coins.toLocaleString()}`;
-    this.streakText.text = `Streak: ${snap.streak ?? 0}`;
+    this.coinsText.text = `Coin: ${Math.round(this.displayedCoins).toLocaleString()}`;
+
+    this.currentStreak = snap.streak ?? 0;
+    if (this.currentStreak >= 2) {
+      this.streakText.text = `🔥 ${this.currentStreak}x FEVER!`;
+      this.streakText.style.fill = 0xfbbf24;
+    } else if (this.currentStreak === 1) {
+      this.streakText.text = '🔥 Streak: 1x';
+      this.streakText.style.fill = 0xfde047;
+    } else {
+      this.streakText.text = 'Streak: 0';
+      this.streakText.style.fill = 0xe2e8f0;
+    }
 
     this.heartSprite.texture = snap.lives > 0 ? this.heartFilledTex : this.heartEmptyTex;
 
@@ -317,6 +352,44 @@ export class HudOverlay {
     const secs = String(totalSec % 60).padStart(2, '0');
     this.timerText.text = `Time Left: ${mins}:${secs}`;
     this.timerText.style.fill = totalSec <= 10 ? 0xff5a47 : 0xffffff;
+  }
+
+  /** Smoothly animates rolling odometer counters, coin pop, and streak flame pulse. */
+  updateJuice(dtMs: number): void {
+    this.pulseTime += dtMs * 0.005;
+    const lerpRate = Math.min(1, dtMs / 140);
+
+    if (Math.abs(this.targetPoints - this.displayedPoints) >= 0.5) {
+      this.displayedPoints += (this.targetPoints - this.displayedPoints) * lerpRate;
+      if (Math.abs(this.targetPoints - this.displayedPoints) < 1) {
+        this.displayedPoints = this.targetPoints;
+      }
+      this.pointsText.text = `Points: ${Math.round(this.displayedPoints).toLocaleString()}`;
+    }
+
+    if (Math.abs(this.targetCoins - this.displayedCoins) >= 0.5) {
+      this.displayedCoins += (this.targetCoins - this.displayedCoins) * lerpRate;
+      if (Math.abs(this.targetCoins - this.displayedCoins) < 1) {
+        this.displayedCoins = this.targetCoins;
+      }
+      this.coinsText.text = `Coin: ${Math.round(this.displayedCoins).toLocaleString()}`;
+    }
+
+    if (this.scorePop > 0) {
+      this.scorePop = Math.max(0, this.scorePop - dtMs / 240);
+      this.pointsText.scale.set(1 + Math.sin(this.scorePop * Math.PI) * 0.14);
+    }
+    if (this.coinPop > 0) {
+      this.coinPop = Math.max(0, this.coinPop - dtMs / 240);
+      this.coinsText.scale.set(1 + Math.sin(this.coinPop * Math.PI) * 0.16);
+    }
+
+    if (this.currentStreak >= 1) {
+      const pulse = 1 + Math.sin(this.pulseTime * 2.2) * (this.currentStreak >= 2 ? 0.08 : 0.04);
+      this.streakText.scale.set(pulse);
+    } else {
+      this.streakText.scale.set(1);
+    }
   }
 
   updateTelemetry(
@@ -439,7 +512,7 @@ export class HudOverlay {
     this.heartFilledTex = this.createHeartTexture(true);
     this.heartEmptyTex = this.createHeartTexture(false);
 
-    // Lives: X + glossy 3D red heart
+    // Lives: X + glossy 3D red heart with subtle crimson arcade rim
     const livesPillBg = new Graphics();
     this.drawFrostedRect(
       livesPillBg,
@@ -448,11 +521,11 @@ export class HudOverlay {
       PILL_WIDTH,
       PILL_HEIGHT,
       PILL_RADIUS,
-      FROSTED_FILL,
+      0x1a1520,
       FROSTED_ALPHA,
-      SUBTLE_BORDER,
-      SUBTLE_BORDER_ALPHA,
-      1.2
+      0xf43f5e,
+      0.42,
+      1.4
     );
 
     this.livesText = new Text({
@@ -475,7 +548,7 @@ export class HudOverlay {
     this.livesGroup.position.set(PILL_X, 14);
     this.livesGroup.addChild(livesPillBg, this.livesText, this.heartSprite);
 
-    // Coin: X + glossy 3D gold coin
+    // Coin: X + glossy 3D gold coin with warm gold arcade rim
     const coinPillBg = new Graphics();
     this.drawFrostedRect(
       coinPillBg,
@@ -484,11 +557,11 @@ export class HudOverlay {
       PILL_WIDTH,
       PILL_HEIGHT,
       PILL_RADIUS,
-      FROSTED_FILL,
+      0x1b1912,
       FROSTED_ALPHA,
-      SUBTLE_BORDER,
-      SUBTLE_BORDER_ALPHA,
-      1.2
+      0xfbbf24,
+      0.45,
+      1.4
     );
 
     const coinSprite = new Sprite(this.createCoinTexture());
